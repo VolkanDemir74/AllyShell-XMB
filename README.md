@@ -84,3 +84,17 @@ AllyShell is a fork-derived project built on [MaXMB](https://github.com/MaxiBono
 Bundled dependencies and adapted components retain their own licenses. `yt-dlp` is distributed under its upstream license. PlayStation names, visual identity, fonts, icons, sounds and other third-party assets belong to their respective owners and are not granted by the MaXMB MIT license. Verify redistribution rights before publishing third-party asset packages or releases.
 
 This project is community-made and is not affiliated with or endorsed by Sony, Valve, ASUS, Google, YouTube or the artwork providers.
+
+## Disclaimer
+
+AllyShell is an independent, community-made fan project. It is not affiliated with, endorsed by, sponsored by or approved by Sony Interactive Entertainment, Sony Group Corporation, Valve Corporation, ASUS or their affiliates.
+
+“PlayStation”, “PS3”, “PlayStation Network”, “PSN”, “DualShock”, “DualSense”, the PlayStation logos and the PlayStation shape symbols are trademarks or registered trademarks of Sony Interactive Entertainment Inc. or its affiliates.
+
+This repository contains or references visual and audio assets inspired by or originating from the PlayStation 3 system, including interface icons, logos, sounds and fonts. These assets remain the property of their respective owners and are not covered by the MaXMB MIT License or by any license granted for AllyShell's original source code.
+
+The included SCE-PS3 Rodin font files are associated with the PlayStation 3 interface and remain subject to the rights of their respective owners, including Fontworks Inc. and Sony Interactive Entertainment where applicable.
+
+Third-party games, artwork, music, fonts, icons, sounds and trademarks belong to their respective owners. AllyShell includes no playable games, console firmware or authorization to redistribute copyrighted third-party media.
+
+Users and distributors are responsible for ensuring that their use and distribution of third-party assets complies with the applicable licenses, provider terms and local law.
