@@ -1,12 +1,38 @@
-node_modules/
-/src-tauri/target/
-/src-tauri/gen/
-dist/
+bin/
+obj/
+.vs/
+.nuget-profile/
+artifacts/
+.repo-sync/
+artifacts-xmb-check.png
+~.DDF
+*.user
+*.suo
 *.log
-# the PS3's own files (never published)
-/src-tauri/resources/ps3/*
-!/src-tauri/resources/ps3/README.txt
-# (an older place for them, never part of a build: the app reads only resources/ps3)
-/src/assets/wave/*.qrc
-/src/assets/wave/*.prx
-/src/assets/wave/*.sprx
+*.dmp
+*.tmp
+
+# Local WebView2 profile, browser state and caches
+WebView2/
+EBWebView/
+
+# User data and secrets
+.env
+.env.*
+!.env.example
+deployment.json
+!deployment.example.json
+**/steamgriddb.key
+**/steam-web-api.key
+**/settings.json
+**/library.json
+**/shortcuts.json
+**/playtime.json
+**/Cookies
+**/Session Storage/
+**/Local Storage/
+**/Cache/
+**/Logs/
+**/Artwork/
+**/SoundPacks/
+**/Themes/

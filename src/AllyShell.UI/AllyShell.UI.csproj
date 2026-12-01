@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'RemoteDebug'">
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <OutputPath>bin\RemoteDebug\</OutputPath>
+    <DefineConstants>$(DefineConstants);REMOTE_DEBUG</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\AllyShell.Core\AllyShell.Core.csproj" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
+    <Content Include="..\..\Assets\Frontend\MaXMB\**\*" Link="Assets\Frontend\MaXMB\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\Assets\Sounds\Default\*.wav" Link="Assets\Sounds\Default\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\Assets\Sounds\Default\soundpack.json" Link="Assets\Sounds\Default\soundpack.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\Assets\Icons\Gamepad\ROGAlly\*.png" Link="Assets\Icons\Gamepad\ROGAlly\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Resource Include="..\..\Assets\Fonts\SCE-PS3-RD-B-LATIN2.TTF" Link="Assets\Fonts\SCE-PS3-RD-B-LATIN2.TTF" />
+    <Resource Include="..\..\Assets\Fonts\XMB\font.ttf" Link="Assets\Fonts\XMB\font.ttf" />
+    <Content Include="..\..\Assets\Icons\System\XMB\*.png" Link="Assets\Icons\System\XMB\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\Assets\Backgrounds\XMB\*.png" Link="Assets\Backgrounds\XMB\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\Assets\Sounds\XMB\*.ogg" Link="Assets\Sounds\XMB\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\Assets\Sounds\XMB\soundpack.json" Link="Assets\Sounds\XMB\soundpack.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\tools\yt-dlp.exe" Link="tools\yt-dlp.exe" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

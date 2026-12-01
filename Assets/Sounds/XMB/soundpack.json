@@ -1,0 +1,14 @@
+{
+  "enabled": true,
+  "volume": 0.8,
+  "activePackage": "XMB",
+  "musicEnabled": false,
+  "musicVolume": 0.25,
+  "musicFile": "bgm.ogg",
+  "mappings": {
+    "HorizontalMove": "up.ogg", "VerticalMove": "down.ogg",
+    "VerticalUp": "up.ogg", "VerticalDown": "down.ogg", "Confirm": "ok.ogg",
+    "Back": "cancel.ogg", "ContextOpen": "notice.ogg", "ContextClose": "notice_back.ogg",
+    "GameLaunch": "launch.ogg", "Error": "notice.ogg", "Shutdown": "cancel.ogg"
+  }
+}

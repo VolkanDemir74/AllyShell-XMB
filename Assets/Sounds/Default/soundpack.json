@@ -1,0 +1,13 @@
+{
+  "enabled": true,
+  "volume": 0.8,
+  "activePackage": "Default",
+  "musicEnabled": false,
+  "musicVolume": 0.25,
+  "mappings": {
+    "Startup": "coldboot_stereo.wav", "HorizontalMove": "snd_option.wav", "VerticalMove": "snd_option.wav",
+    "VerticalUp": "snd_option.wav", "VerticalDown": "snd_option.wav", "Confirm": "snd_system_ok.wav",
+    "Back": "snd_cancel.wav", "ContextOpen": "snd_system_ok.wav", "ContextClose": "snd_cancel.wav",
+    "GameLaunch": "gameboot_stereo.wav", "Error": "snd_error.wav", "Shutdown": "snd_system_ng.wav"
+  }
+}

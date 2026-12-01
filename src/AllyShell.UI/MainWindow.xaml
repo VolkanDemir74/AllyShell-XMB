@@ -1,0 +1,102 @@
+<Window x:Class="AllyShell.UI.MainWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:gamepad="clr-namespace:AllyShell.UI.Gamepad"
+ xmlns:backgrounds="clr-namespace:AllyShell.UI.Backgrounds"
+ xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+ WindowStyle="None" WindowState="Maximized" Background="#090B10" FontFamily="{StaticResource AllyShellFont}"
+ KeyDown="OnKeyDown" Focusable="True">
+ <Window.Resources>
+  <BooleanToVisibilityConverter x:Key="BoolToVisibility"/>
+  <QuadraticEase x:Key="EaseOut" EasingMode="EaseOut"/>
+ </Window.Resources>
+ <Grid x:Name="Root" ClipToBounds="True">
+  <Grid x:Name="BackgroundHost">
+   <backgrounds:AnimatedXmbBackground x:Name="AnimatedBackground"/>
+   <Image x:Name="CustomBackgroundImage" Stretch="UniformToFill" Opacity="0"/>
+   <Image x:Name="BackgroundOld" Stretch="UniformToFill" Opacity="0"/>
+   <Image x:Name="BackgroundNew" Stretch="UniformToFill" Opacity="0"/>
+   <Rectangle x:Name="BackgroundDimmer" Fill="#55090B10"/>
+  </Grid>
+
+  <Canvas x:Name="XmbCanvas" Panel.ZIndex="3">
+   <ItemsControl x:Name="CategoryStrip" Canvas.Left="0" Canvas.Top="0">
+    <ItemsControl.RenderTransform><TranslateTransform x:Name="CategoryStripTransform"/></ItemsControl.RenderTransform>
+    <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+    <ItemsControl.ItemTemplate>
+     <DataTemplate>
+      <Grid Width="160" Height="118" RenderTransformOrigin=".5,.5">
+       <StackPanel HorizontalAlignment="Center">
+        <Grid Width="72" Height="72" HorizontalAlignment="Center"><Image Source="{Binding IconPath}" Stretch="Uniform" Visibility="{Binding HasIcon, Converter={StaticResource BoolToVisibility}}"/><TextBlock Text="{Binding Glyph}" FontFamily="Segoe MDL2 Assets" FontSize="58" Foreground="#CBD1DA" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{Binding ShowFallback, Converter={StaticResource BoolToVisibility}}"/></Grid>
+        <TextBlock Text="{Binding Title}" FontSize="17" Foreground="#CBD1DA" HorizontalAlignment="Center" Margin="0,7,0,0"/>
+       </StackPanel>
+      </Grid>
+      <DataTemplate.Triggers>
+       <DataTrigger Binding="{Binding IsSelected}" Value="False"><Setter Property="Opacity" Value=".42"/></DataTrigger>
+       <DataTrigger Binding="{Binding IsSelected}" Value="True">
+        <Setter Property="Opacity" Value="1"/>
+       </DataTrigger>
+      </DataTemplate.Triggers>
+     </DataTemplate>
+    </ItemsControl.ItemTemplate>
+   </ItemsControl>
+
+  </Canvas>
+  <Border x:Name="ContentViewport" ClipToBounds="True" Panel.ZIndex="4">
+   <Border.OpacityMask><LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="Transparent" Offset="0"/><GradientStop Color="White" Offset=".08"/><GradientStop Color="White" Offset=".9"/><GradientStop Color="Transparent" Offset="1"/></LinearGradientBrush></Border.OpacityMask>
+   <Canvas>
+   <ItemsControl x:Name="ContentColumn" Canvas.Left="0" Canvas.Top="0">
+    <ItemsControl.RenderTransform><TranslateTransform x:Name="ContentColumnTransform"/></ItemsControl.RenderTransform>
+    <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+    <ItemsControl.ItemTemplate>
+     <DataTemplate>
+      <Grid Width="820" Height="126" RenderTransformOrigin=".12,.5">
+       <Grid.ColumnDefinitions><ColumnDefinition Width="230"/><ColumnDefinition Width="430"/></Grid.ColumnDefinitions>
+       <Grid x:Name="ArtworkHost" Width="88" Height="88" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <Border Background="Transparent">
+         <Image Source="{Binding ImagePath}" Stretch="Uniform" SnapsToDevicePixels="True"/>
+        </Border>
+        <TextBlock Text="{Binding Glyph}" FontFamily="Segoe MDL2 Assets" FontSize="58" Foreground="White"
+                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                   Visibility="{Binding ShowFallback, Converter={StaticResource BoolToVisibility}}"/>
+       </Grid>
+       <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="18,0,0,0"
+                   Visibility="{Binding IsSelected, Converter={StaticResource BoolToVisibility}}">
+        <TextBlock Text="{Binding Title}" FontSize="28" Foreground="White" TextTrimming="CharacterEllipsis" MaxWidth="420"/>
+        <TextBlock Text="{Binding Subtitle}" FontSize="16" Foreground="#D5D9E0" Margin="0,5,0,0"/>
+        <TextBlock Text="{Binding Status}" FontSize="14" Foreground="#99A4B3" Margin="0,3,0,0"/>
+       </StackPanel>
+      </Grid>
+      <DataTemplate.Triggers>
+       <DataTrigger Binding="{Binding WideArtwork}" Value="True"><Setter TargetName="ArtworkHost" Property="Width" Value="220"/><Setter TargetName="ArtworkHost" Property="Height" Value="112"/></DataTrigger>
+       <DataTrigger Binding="{Binding IsSelected}" Value="False"><Setter Property="Opacity" Value=".36"/></DataTrigger>
+       <DataTrigger Binding="{Binding IsSelected}" Value="True">
+        <Setter Property="Opacity" Value="1"/>
+       </DataTrigger>
+      </DataTemplate.Triggers>
+     </DataTemplate>
+    </ItemsControl.ItemTemplate>
+   </ItemsControl>
+   </Canvas>
+  </Border>
+
+  <StackPanel HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,24,34,0">
+   <TextBlock x:Name="Clock" Foreground="White" FontSize="20" HorizontalAlignment="Right"/>
+   <TextBlock Text="ROG Ally" Foreground="#8792A3" FontSize="12" HorizontalAlignment="Right" Margin="0,3,0,0"/>
+  </StackPanel>
+  <Border x:Name="OptionsPanel" Width="360" Background="#E5161920" HorizontalAlignment="Right" Visibility="Collapsed">
+   <StackPanel Margin="28" VerticalAlignment="Center"><TextBlock Text="Seçenekler" Foreground="White" FontSize="24" Margin="4,0,0,18"/><ListBox x:Name="ContextList" Background="Transparent" BorderThickness="0" Foreground="White" FontSize="18"><ListBox.ItemContainerStyle><Style TargetType="ListBoxItem"><Setter Property="Padding" Value="10"/><Setter Property="Margin" Value="0,2"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/><Style.Triggers><Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="#35FFFFFF"/></Trigger></Style.Triggers></Style></ListBox.ItemContainerStyle></ListBox></StackPanel>
+  </Border>
+  <Border x:Name="AppearanceSelector" Width="330" Background="#E522252D" HorizontalAlignment="Right" Visibility="Collapsed">
+   <Border.RenderTransform><TranslateTransform x:Name="AppearanceSelectorTransform" X="330"/></Border.RenderTransform>
+   <StackPanel Margin="28" VerticalAlignment="Center"><TextBlock x:Name="AppearanceSelectorTitle" Foreground="White" FontSize="22" Margin="8,0,0,18"/><ListBox x:Name="AppearanceOptions" Background="Transparent" BorderThickness="0" Foreground="White" FontSize="17"><ListBox.ItemTemplate><DataTemplate><Grid Height="36"><Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition/></Grid.ColumnDefinitions><Rectangle Width="18" Height="18" Fill="{Binding Color}" VerticalAlignment="Center"/><TextBlock Grid.Column="1" Text="{Binding Title}" VerticalAlignment="Center"/></Grid></DataTemplate></ListBox.ItemTemplate><ListBox.ItemContainerStyle><Style TargetType="ListBoxItem"><Setter Property="Padding" Value="7,2"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/><Style.Triggers><Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="#35FFFFFF"/></Trigger></Style.Triggers></Style></ListBox.ItemContainerStyle></ListBox></StackPanel>
+  </Border>
+  <Grid x:Name="LaunchOverlay" Background="#ED090B10" Visibility="Collapsed">
+   <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"><Image x:Name="LaunchArtwork" Width="300" Height="170" Stretch="Uniform"/><TextBlock x:Name="LaunchTitle" Foreground="White" FontSize="32" HorizontalAlignment="Center" Margin="0,24,0,0"/><TextBlock Text="Başlatılıyor..." Foreground="#D5D9E0" FontSize="20" HorizontalAlignment="Center" Margin="0,10,0,0"/><TextBlock Text="Lütfen bekleyiniz." Foreground="#8994A4" FontSize="15" HorizontalAlignment="Center" Margin="0,6,0,0"/></StackPanel>
+  </Grid>
+  <gamepad:GamepadHintBar x:Name="HintBar" VerticalAlignment="Bottom" Margin="34,0,0,24"/>
+  <Grid x:Name="WebFrontendHost" Panel.ZIndex="100" Background="#090B10">
+   <wv2:WebView2 x:Name="XmbWebView" DefaultBackgroundColor="#090B10"/>
+  </Grid>
+ </Grid>
+</Window>

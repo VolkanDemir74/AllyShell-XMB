@@ -1,0 +1,1075 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.IO;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using System.Windows;
+using AllyShell.Core.Launching;
+using AllyShell.Core.Library;
+using AllyShell.Core.Data;
+using AllyShell.Core.Integrations;
+using AllyShell.Core.Security;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
+using Microsoft.Win32;
+
+namespace AllyShell.UI.Web;
+
+internal sealed class WebViewBridge(WebView2 webView, Window window)
+{
+    private const string SecretMask = "••••••••";
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter() } };
+    private readonly string _logPath = Path.Combine(AllyShellPaths.Root, "Logs", "webview.log");
+    private readonly string _profilePath = Path.Combine(AllyShellPaths.Root, "frontend-profile.json");
+    private readonly string _settingsPath = Path.Combine(AllyShellPaths.Root, "frontend-settings.json");
+    private readonly ConcurrentDictionary<string, string> _assets = new(StringComparer.OrdinalIgnoreCase);
+    private sealed record OnlineStream(Uri Url, Dictionary<string,string> Headers, string ContentType, string Format, DateTimeOffset ExpiresAt);
+    private sealed record ResolvedAudio(bool ok, string url, string mediaId, string format, string contentType, DateTimeOffset expiresAt);
+    private readonly ConcurrentDictionary<string, OnlineStream> _onlineStreams = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, ResolvedAudio> _resolvedAudio = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, Lazy<Task<ResolvedAudio>>> _resolveInflight = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<long, SteamGridDbArtwork> _artworkResults = new();
+    private readonly ConcurrentDictionary<long, string> _artworkTargets = new();
+    private readonly GameSessionService _session = new();
+    private readonly SteamGridDbService _steamGridDb = new();
+    private readonly LibraryRepository _library = new();
+    private readonly SemaphoreSlim _profileGate = new(1, 1);
+    private readonly SemaphoreSlim _settingsGate = new(1, 1);
+    private readonly object _logLock = new();
+    private CancellationTokenSource? _launchCancellation;
+    private CancellationTokenSource? _scrapeCancellation;
+    private readonly object _scrapeLock = new();
+    private object _scrapeStatus = new { running = false };
+    private readonly List<string> _musicScrapeErrors = [];
+    public event Action<bool>? ExternalInputSuspensionChanged;
+
+    public string InitializeReleaseLog()
+    {
+        var assembly = typeof(WebViewBridge).Assembly.GetName();
+        var version = assembly.Version?.ToString() ?? "unknown";
+        AppendLog("startup", $"Backend started build={version} startedAt={DateTimeOffset.Now:O} baseDirectory={AppContext.BaseDirectory} logPath={_logPath}");
+        return _logPath;
+    }
+
+    public void Attach() => webView.WebMessageReceived += OnWebMessageReceived;
+
+    public bool TryResolveAsset(string requestUri, out string path)
+    {
+        path = "";
+        if (!Uri.TryCreate(requestUri, UriKind.Absolute, out var uri) || uri.Host != "allyshell.asset") return false;
+        return _assets.TryGetValue(uri.AbsolutePath.Trim('/'), out path!) && File.Exists(path);
+    }
+
+    public async Task<(byte[]? Data, int Status, string ContentType, string? ContentRange)> FetchOnlineStreamAsync(string requestUri, string? range)
+    {
+        var bufferingStarted=Stopwatch.GetTimestamp();
+        if (!Uri.TryCreate(requestUri, UriKind.Absolute, out var uri) || uri.Host != "allyshell.stream" || !_onlineStreams.TryGetValue(uri.AbsolutePath.Trim('/'), out var source)) return (null, 404, "text/plain", null);
+        if (source.ExpiresAt <= DateTimeOffset.UtcNow) { _onlineStreams.TryRemove(uri.AbsolutePath.Trim('/'), out _); GameMusicLog("Stream request rejected reason=expired"); return (null, 410, "text/plain", null); }
+        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(45) }; using var request = new HttpRequestMessage(HttpMethod.Get, source.Url);
+        foreach (var header in source.Headers) if (!header.Key.Equals("Host", StringComparison.OrdinalIgnoreCase)) request.Headers.TryAddWithoutValidation(header.Key, header.Value);
+        if (!string.IsNullOrWhiteSpace(range)) request.Headers.TryAddWithoutValidation("Range", range);
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead); var status=(int)response.StatusCode; var contentType=response.Content.Headers.ContentType?.ToString()??source.ContentType; var contentRange=response.Content.Headers.ContentRange?.ToString();
+        GameMusicLog($"Stream HTTP status={status} format={source.Format} mediaType={contentType}");
+        if (!response.IsSuccessStatusCode && status != 206) return (null,status,contentType,contentRange);
+        var data=await response.Content.ReadAsByteArrayAsync(); GameMusicLog($"Stream buffering completed bytes={data.Length} bufferingMs={Stopwatch.GetElapsedTime(bufferingStarted).TotalMilliseconds:F0}"); return (data,status,contentType,contentRange);
+    }
+
+    public async Task EmitAsync(string name, object? payload = null)
+    {
+        if (webView.CoreWebView2 is null) return;
+        webView.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new
+        {
+            kind = "event",
+            name,
+            payload
+        }, JsonOptions));
+        await Task.CompletedTask;
+    }
+
+    private async void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        string? id = null;
+        try
+        {
+            var request = JsonNode.Parse(e.WebMessageAsJson)?.AsObject()
+                ?? throw new InvalidDataException("Invalid bridge request.");
+            if (request["kind"]?.GetValue<string>() != "request") return;
+            id = request["id"]?.GetValue<string>();
+            var command = request["command"]?.GetValue<string>()
+                ?? throw new InvalidDataException("Missing command.");
+            var result = await DispatchAsync(command, request["args"] as JsonObject ?? new JsonObject());
+            Reply(id, true, result, null);
+        }
+        catch (Exception ex)
+        {
+            Reply(id, false, null, ex.Message);
+        }
+    }
+
+    private async Task<object?> DispatchAsync(string command, JsonObject args)
+    {
+        switch (command)
+        {
+            case "app_info":
+                return new { name = "AllyShell", version = "0.1.0", contentRoot = AppContext.BaseDirectory };
+            case "page_alive":
+                return true;
+            case "content_writable":
+                return new { ok = true, dir = Path.GetDirectoryName(_profilePath) };
+            case "get_settings":
+                return await LoadFrontendSettingsAsync();
+            case "save_settings":
+                await SaveFrontendSettingsAsync(args["settings"]);
+                return null;
+            case "list_users":
+                return await LoadLocalProfileAsync();
+            case "save_user":
+                await SaveLocalProfileAsync(args["user"]);
+                return null;
+            case "set_active_user":
+                return null;
+            case "scan_library":
+                return await ScanLibraryAsync();
+            case "menu_items_list":
+                return await ListMenuItemsAsync();
+            case "menu_item_save":
+                return await SaveMenuItemAsync(args);
+            case "menu_item_delete":
+                return await DeleteMenuItemAsync(args);
+            case "menu_item_launch":
+                return await LaunchMenuItemAsync(args);
+            case "launch_game":
+                return await LaunchGameAsync(args);
+            case "game_scrape":
+                return await ScrapeGameAsync(args);
+            case "game_art_steam":
+                return StartScrapeJob();
+            case "scrape_job_start":
+                return StartScrapeJob();
+            case "scrape_job_status":
+                return _scrapeStatus;
+            case "scrape_job_cancel":
+                _scrapeCancellation?.Cancel(); return new { ok = true };
+            case "game_media_set":
+                return await SetGameMediaAsync(args);
+            case "game_art_search":
+                return await SearchGameArtworkAsync(args);
+            case "game_art_apply":
+                return await ApplyGameArtworkAsync(args);
+            case "game_flag_set":
+                return await SetGameFlagAsync(args);
+            case "game_art_reset":
+                return await ResetGameArtworkAsync(args);
+            case "game_music_search":
+                return await SearchGameMusicAsync(args);
+            case "game_music_resolve":
+                GameMusicLog($"Handler entered command=game_music_resolve mediaId={args["mediaId"]?.GetValue<string>() ?? "missing"} executablePath={YtDlpPath} executableExists={File.Exists(YtDlpPath)} responseProperties=ok,url,mediaId,format,contentType");
+                return await ResolveYtDlpAudioAsync(args);
+            case "game_music_set":
+                return await SetGameMusicAsync(args);
+            case "game_music_remove":
+                return await RemoveGameMusicAsync(args);
+            case "music_scrape_start":
+                return StartMusicScrapeJob(args);
+            case "game_music_reset":
+                return await ResetGameMusicAsync(args);
+            case "steamgriddb_test":
+                return await TestSteamGridDbAsync();
+            case "rawg_test":
+                return await TestRawgAsync();
+            case "system_action":
+                RunSystemAction(args["action"]?.GetValue<string>() ?? "");
+                return null;
+            case "open_web_app":
+                return OpenWebApp(args);
+            case "show_touch_keyboard":
+                return ShowTouchKeyboard();
+            case "pick_file":
+                return PickFile(args);
+            case "pick_folder":
+                return PickFolder(args);
+            case "log_write":
+                await WriteLogAsync(args);
+                return null;
+            case "set_fullscreen":
+                window.WindowState = args["fullscreen"]?.GetValue<bool>() == false
+                    ? WindowState.Normal
+                    : WindowState.Maximized;
+                return null;
+            case "quit_app":
+                ShutdownApplication();
+                return null;
+            default:
+                throw new UnauthorizedAccessException($"Bridge command is not allowed: {command}");
+        }
+    }
+
+    private async Task<JsonNode> LoadFrontendSettingsAsync()
+    {
+        try
+        {
+            var settings = JsonNode.Parse(await File.ReadAllTextAsync(_settingsPath))!;
+            var root = settings.AsObject();
+            ApplySecretMask(root);
+            if (root["singleBootAudioMigrated"]?.GetValue<bool>() != true)
+            {
+                if (root["behavior"] is JsonObject behavior) behavior["startupSound"] = false;
+                root["singleBootAudioMigrated"] = true;
+                await SaveJsonAsync(_settingsPath, root, _settingsGate);
+            }
+            return settings;
+        }
+        catch
+        {
+            var settings = new JsonObject
+            {
+                ["libraryPaths"] = new JsonArray(), ["musicPaths"] = new JsonArray(),
+                ["photoPaths"] = new JsonArray(), ["videoPaths"] = new JsonArray(),
+                ["mediaMode"] = "app", ["mediaFolders"] = new JsonObject(),
+                ["gameMode"] = "app", ["gameSources"] = new JsonArray(),
+                ["behavior"] = new JsonObject
+                {
+                    ["fullscreen"] = true, ["autostart"] = false, ["bootAnimation"] = true,
+                    ["startupSound"] = true, ["bootSound"] = "coldboot",
+                    ["keyboardMode"] = "disabled", ["virtualKeyboard"] = false,
+                    ["volume"] = 100, ["musicVolume"] = 100, ["sfxVolume"] = 100
+                },
+                ["input"] = new JsonObject
+                {
+                    ["controller"] = true, ["keyboard"] = true, ["mouse"] = true, ["deadzone"] = 0.5
+                },
+                ["singleBootAudioMigrated"] = true,
+                ["graphics"] = new JsonObject
+                {
+                    ["waveStyle"] = "A", ["originalWave"] = "failed",
+                    ["reason"] = "Firmware resources are not installed"
+                }
+            };
+            await SaveJsonAsync(_settingsPath, settings, _settingsGate);
+            ApplySecretMask(settings);
+            return settings;
+        }
+    }
+
+    private async Task SaveFrontendSettingsAsync(JsonNode? data)
+    {
+        if (data is not JsonObject root) throw new InvalidDataException("Settings payload is missing.");
+        if (root["scrape"] is JsonObject scrape)
+        {
+            var key = scrape["sgdbKey"]?.GetValue<string>() ?? scrape["steamGridDbPassword"]?.GetValue<string>() ?? "";
+            if (!string.IsNullOrWhiteSpace(key) && key != SecretMask) _steamGridDb.SetApiKey(key);
+            var masked = string.IsNullOrWhiteSpace(DpapiSecretStore.Load(AllyShellPaths.SecretFile)) ? "" : SecretMask;
+            scrape["sgdbKey"] = masked;
+            scrape["steamGridDbPassword"] = masked;
+            SaveProviderSecret(scrape, "rawgKey", AllyShellPaths.RawgSecretFile);
+            SaveProviderSecret(scrape, "tgdbKey", AllyShellPaths.TheGamesDbSecretFile);
+            SaveProviderSecret(scrape, "youtubeKey", AllyShellPaths.YouTubeSecretFile);
+        }
+        await SaveJsonAsync(_settingsPath, root, _settingsGate);
+        Debug.WriteLine($"Settings saved: {_settingsPath}");
+    }
+
+    private static void ApplySecretMask(JsonObject root)
+    {
+        var scrape = root["scrape"] as JsonObject ?? new JsonObject();
+        root["scrape"] = scrape;
+        var masked = string.IsNullOrWhiteSpace(DpapiSecretStore.Load(AllyShellPaths.SecretFile)) ? "" : SecretMask;
+        scrape["sgdbKey"] = masked;
+        scrape["steamGridDbPassword"] = masked;
+        scrape["rawgKey"] = MaskFor(AllyShellPaths.RawgSecretFile);
+        scrape["tgdbKey"] = MaskFor(AllyShellPaths.TheGamesDbSecretFile);
+        scrape["youtubeKey"] = MaskFor(AllyShellPaths.YouTubeSecretFile);
+    }
+
+    private static string MaskFor(string path) => string.IsNullOrWhiteSpace(DpapiSecretStore.Load(path)) ? "" : SecretMask;
+    private static void SaveProviderSecret(JsonObject scrape, string key, string path)
+    {
+        var value = scrape[key]?.GetValue<string>() ?? "";
+        if (!string.IsNullOrWhiteSpace(value) && value != SecretMask) { AllyShellPaths.EnsureCreated(); DpapiSecretStore.Save(path, value.Trim()); }
+        scrape[key] = MaskFor(path);
+    }
+
+    private async Task<object> TestSteamGridDbAsync()
+    {
+        if (string.IsNullOrWhiteSpace(DpapiSecretStore.Load(AllyShellPaths.SecretFile)))
+            throw new InvalidOperationException("SteamGridDB API key is missing.");
+        if (!await _steamGridDb.TestAsync())
+            throw new InvalidOperationException("SteamGridDB rejected the API key or the connection failed.");
+        return new { ok = true, message = "SteamGridDB connection succeeded." };
+    }
+
+    private static async Task<object> TestRawgAsync()
+    {
+        var key = DpapiSecretStore.Load(AllyShellPaths.RawgSecretFile);
+        if (string.IsNullOrWhiteSpace(key)) throw new InvalidOperationException("RAWG API key is missing.");
+        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        using var response = await client.GetAsync($"https://api.rawg.io/api/platforms?key={Uri.EscapeDataString(key.Trim())}&page_size=1");
+        if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"RAWG connection failed: HTTP {(int)response.StatusCode} {response.StatusCode}.");
+        return new { ok = true, message = "RAWG connection succeeded." };
+    }
+
+    private static async Task SaveJsonAsync(string path, JsonNode? data, SemaphoreSlim gate)
+    {
+        if (data is null) return;
+        await gate.WaitAsync();
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllTextAsync(temp, data.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+            File.Move(temp, path, true);
+        }
+        finally
+        {
+            if (File.Exists(temp)) File.Delete(temp);
+            gate.Release();
+        }
+    }
+
+    private async Task<object> LoadLocalProfileAsync()
+    {
+        JsonNode profile;
+        try { profile = JsonNode.Parse(await File.ReadAllTextAsync(_profilePath))!; }
+        catch
+        {
+            profile = new JsonObject
+            {
+                ["id"] = "windows-local",
+                ["name"] = Environment.UserName,
+                ["avatar"] = "stock:sphere_teal",
+                ["autoLogin"] = true,
+                ["soundEnabled"] = true,
+                ["musicEnabled"] = true,
+                ["theme"] = new JsonObject
+                {
+                    ["backgroundColor"] = "auto", ["waveColor"] = "auto",
+                    ["wavesEnabled"] = true, ["dotColor"] = "auto",
+                    ["dotsEnabled"] = true, ["iconColor"] = "auto"
+                }
+            };
+            await SaveLocalProfileAsync(profile);
+        }
+        var profileObject = profile.AsObject();
+        if (profileObject["keyboardPreferenceMigrated"]?.GetValue<bool>() != true)
+        {
+            var copy = profileObject["settingsCopy"] as JsonObject;
+            var behavior = copy?["behavior"] as JsonObject;
+            if (behavior is not null)
+            {
+                behavior["keyboardMode"] = "disabled";
+                behavior["virtualKeyboard"] = false;
+            }
+            profileObject["keyboardPreferenceMigrated"] = true;
+            await SaveLocalProfileAsync(profileObject);
+        }
+        return new { users = new[] { profile }, active = "windows-local" };
+    }
+
+    private async Task SaveLocalProfileAsync(JsonNode? profile)
+    {
+        if (profile is null) return;
+        await _profileGate.WaitAsync();
+        var temp = _profilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_profilePath)!);
+            await File.WriteAllTextAsync(temp, profile.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+            File.Move(temp, _profilePath, true);
+        }
+        finally
+        {
+            if (File.Exists(temp)) File.Delete(temp);
+            _profileGate.Release();
+        }
+    }
+
+    private async Task<object[]> ScanLibraryAsync()
+    {
+        var entries = await _library.LoadAsync();
+        if (MigrateLegacyMusic(entries)) await _library.SaveAsync(entries);
+        var playtime = (await AtomicJsonStore.LoadAsync(AllyShellPaths.PlaytimeFile, () => new List<PlaytimeRecord>())).Where(x => !string.IsNullOrWhiteSpace(x.EntryId)).GroupBy(x => x.EntryId, StringComparer.OrdinalIgnoreCase).ToDictionary(x => x.Key, x => x.OrderByDescending(v => v.LastPlayed).First(), StringComparer.OrdinalIgnoreCase);
+        var saved = entries.Where(x => !string.IsNullOrWhiteSpace(x.Id)).GroupBy(x => x.Id, StringComparer.OrdinalIgnoreCase).ToDictionary(x => x.Key, x => x.Last(), StringComparer.OrdinalIgnoreCase);
+        var steamGames = SteamGameDiscovery.Discover().ToArray();
+        var steamIds = steamGames.Select(x => x.AppId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var discovered = steamGames.Select(game =>
+    { saved.TryGetValue(game.AppId, out var entry); playtime.TryGetValue(game.AppId, out var played); var suppress = entry?.SuppressAutomaticArtwork == true; return new
+    {
+        id = "steam-" + game.AppId,
+        folder = game.InstallDirectory,
+        title = game.Name,
+        created = Directory.Exists(game.InstallDirectory) ? Directory.GetCreationTime(game.InstallDirectory).ToString("yyyy-MM-dd HH:mm") : "",
+        size = "", version = "", starts = "", isDisc = false, console = "PC", titleId = "",
+        launch = $"steam://rungameid/{game.AppId}",
+        steamAppId = game.AppId,
+        args = Array.Empty<string>(),
+        icon = AssetUri(PreferredArtwork(game.AppId, "grid", suppress ? null : game.CoverPath)),
+        background = AssetUri(PreferredArtwork(game.AppId, "hero", suppress ? null : game.BackgroundPath)),
+        preview = (string?)null, music = MusicPlaybackUri(entry), musicFallback = LocalMusicFallbackUri(entry), musicProvider = entry?.MusicProvider, musicMediaId = entry?.MusicMediaId, musicTitle = entry?.MusicTrackTitle, trophy = (string?)null,
+        copy = 0, artStamp = game.CoverPath is { } cover && File.Exists(cover) ? File.GetLastWriteTimeUtc(cover).Ticks.ToString() : ""
+        , isFavorite = entry?.IsFavorite == true, isPinned = entry?.IsPinned == true,
+        lastPlayedAt = played?.LastPlayed, totalSeconds = played?.TotalSeconds ?? 0
+    }; }).Cast<object>();
+        var manual = entries.Where(x => !x.IsHidden && IsGameCategory(x.Category) && !steamIds.Contains(x.Id))
+            .Select(entry => { playtime.TryGetValue(entry.Id, out var played); return (object)new
+            {
+                id = "manual-" + entry.Id, folder = entry.Id, title = entry.Name,
+                created = "", size = "", version = "", starts = "", isDisc = false,
+                console = entry.Platform ?? "PC", titleId = "", launch = entry.Target,
+                steamAppId = entry.SteamAppId, args = SplitArguments(entry.Arguments),
+                icon = AssetUri(entry.Artwork.Icon.Path ?? entry.Artwork.Cover.Path),
+                background = AssetUri(entry.Artwork.Hero.Path), preview = AssetUri(entry.Artwork.PreviewVideo.Path),
+                music = MusicPlaybackUri(entry), musicFallback = LocalMusicFallbackUri(entry), musicProvider = entry.MusicProvider, musicMediaId = entry.MusicMediaId, musicTitle = entry.MusicTrackTitle, trophy = (string?)null, copy = 0,
+                artStamp = ArtworkStamp(entry), isFavorite = entry.IsFavorite, isPinned = entry.IsPinned,
+                lastPlayedAt = played?.LastPlayed, totalSeconds = played?.TotalSeconds ?? 0
+            }; });
+        return discovered.Concat(manual).ToArray();
+    }
+
+    private static bool IsGameCategory(string? category) => string.Equals(category, "game", StringComparison.OrdinalIgnoreCase) || string.Equals(category, "games", StringComparison.OrdinalIgnoreCase);
+    private static string[] SplitArguments(string? arguments) => string.IsNullOrWhiteSpace(arguments) ? [] : [arguments];
+    private static string ArtworkStamp(LibraryEntry entry) => string.Join('|', new[] { entry.Artwork.Icon.Path, entry.Artwork.Cover.Path, entry.Artwork.Hero.Path, entry.Artwork.Logo.Path }.Select(p => p is not null && File.Exists(p) ? File.GetLastWriteTimeUtc(p).Ticks.ToString() : ""));
+
+    private async Task<object[]> ListMenuItemsAsync()
+    {
+        var entries = await _library.LoadAsync();
+        return entries.OrderBy(x => x.SortOrder).ThenBy(x => x.Name).Select(x => new
+        {
+            x.Id, x.Name, x.Description, x.Category, kind = x.Kind.ToString(), x.Target,
+            x.Source, x.Platform, x.ReleaseDate, x.Developer, x.ArtworkSearchName,
+            x.Arguments, x.WorkingDirectory, x.Browser, x.Fullscreen, x.ReturnBehavior,
+            launchBehavior = x.LaunchBehavior.ToString(), x.IsFavorite, x.IsHidden, x.SortOrder,
+            icon = AssetUri(x.Artwork.Icon.Path ?? x.Artwork.Cover.Path),
+            background = AssetUri(x.Artwork.Hero.Path), logo = AssetUri(x.Artwork.Logo.Path)
+        }).Cast<object>().ToArray();
+    }
+
+    private async Task<object> SaveMenuItemAsync(JsonObject args)
+    {
+        var node = args["item"] ?? throw new InvalidDataException("Menu item is missing.");
+        var item = node.Deserialize<LibraryEntry>(JsonOptions) ?? throw new InvalidDataException("Menu item is invalid.");
+        item.Name = item.Name.Trim(); item.Target = item.Target.Trim();
+        if (item.Name.Length == 0 || item.Target.Length == 0) throw new InvalidDataException("Name and target are required.");
+        if (string.IsNullOrWhiteSpace(item.Id)) item.Id = Guid.NewGuid().ToString("N");
+        var entries = await _library.LoadAsync();
+        var index = entries.FindIndex(x => x.Id == item.Id);
+        if (index >= 0) { item.Artwork = entries[index].Artwork; entries[index] = item; } else entries.Add(item);
+        await _library.SaveAsync(entries);
+        return new { ok = true, id = item.Id };
+    }
+
+    private async Task<object> DeleteMenuItemAsync(JsonObject args)
+    {
+        var id = args["id"]?.GetValue<string>() ?? "";
+        var entries = await _library.LoadAsync();
+        var removed = entries.RemoveAll(x => x.Id == id) > 0;
+        if (removed) await _library.SaveAsync(entries);
+        return new { ok = removed };
+    }
+
+    private async Task<object> LaunchMenuItemAsync(JsonObject args)
+    {
+        var id = args["id"]?.GetValue<string>() ?? "";
+        var item = (await _library.LoadAsync()).FirstOrDefault(x => x.Id == id) ?? throw new InvalidOperationException("Menu item was not found.");
+        if (item.Kind is ShortcutKind.WebUrl or ShortcutKind.ChromeApp)
+            return OpenWebApp(new JsonObject { ["url"] = item.Target });
+        _launchCancellation?.Cancel(); _launchCancellation = new CancellationTokenSource();
+        _ = TrackGameAsync(item, _launchCancellation.Token);
+        return new { ok = true };
+    }
+
+    private static string? PreferredArtwork(string entryId, string slot, string? fallback)
+    {
+        var manualFolder = Path.Combine(AllyShellPaths.CustomArtwork, entryId);
+        var manual = Directory.Exists(manualFolder)
+            ? Directory.EnumerateFiles(manualFolder, slot + ".*", SearchOption.TopDirectoryOnly).FirstOrDefault()
+            : null;
+        var folder = Path.Combine(AllyShellPaths.SteamGridDbArtwork, entryId);
+        var selected = Directory.Exists(folder)
+            ? Directory.EnumerateFiles(folder, slot + ".*", SearchOption.TopDirectoryOnly).FirstOrDefault()
+            : null;
+        var rawgFolder = Path.Combine(AllyShellPaths.RawgArtwork, entryId);
+        var rawg = Directory.Exists(rawgFolder) ? Directory.EnumerateFiles(rawgFolder, slot + ".*", SearchOption.TopDirectoryOnly).FirstOrDefault() : null;
+        return manual ?? selected ?? rawg ?? fallback;
+    }
+
+    private async Task<object> SetGameMediaAsync(JsonObject args)
+    {
+        var folder = args["folder"]?.GetValue<string>() ?? "";
+        var kind = args["kind"]?.GetValue<string>() ?? "";
+        var source = args["path"]?.GetValue<string>();
+        var steam = SteamGameDiscovery.Discover().FirstOrDefault(x => string.Equals(x.InstallDirectory, folder, StringComparison.OrdinalIgnoreCase));
+        var id = steam?.AppId ?? folder;
+        var entries = await _library.LoadAsync();
+        var entry = entries.FirstOrDefault(x => x.Id == id);
+        if (entry is null) { entry = new LibraryEntry { Id = id, Name = steam?.Name ?? Path.GetFileName(folder), Category = "game", Target = steam is null ? folder : $"steam://rungameid/{steam.AppId}", Kind = steam is null ? ShortcutKind.Exe : ShortcutKind.Uri }; entries.Add(entry); }
+        var slot = kind switch { "icon" => entry.Artwork.Icon, "cover" or "grid" => entry.Artwork.Cover, "vertical" => entry.Artwork.VerticalCover, "background" or "hero" => entry.Artwork.Hero, "logo" => entry.Artwork.Logo, "preview" => entry.Artwork.PreviewVideo, "music" => entry.Artwork.BackgroundMusic, _ => throw new InvalidDataException("Unsupported artwork slot.") };
+        if (string.IsNullOrWhiteSpace(source)) { slot.Path = null; slot.Source = ArtworkSource.None; }
+        else { var fileSlot = kind switch { "background" => "hero", "cover" => "grid", _ => kind }; slot.Path = await _library.ImportArtworkAsync(id, source, fileSlot); slot.Source = ArtworkSource.Manual; if (kind == "music") { entry.MusicSourceType = MusicSourceType.LocalAudioFile; entry.LocalAudioPath = slot.Path; entry.MusicProvider = "Local"; entry.MusicSourceUrl = null; entry.MusicMediaId = null; entry.MusicTrackTitle = Path.GetFileName(slot.Path); entry.IsManualMusicAssignment = true; entry.ThemeMusicIsManual = true; } }
+        await _library.SaveAsync(entries);
+        return new { ok = true, path = AssetUri(slot.Path) };
+    }
+
+    private async Task<object[]> SearchGameArtworkAsync(JsonObject args)
+    {
+        var folder = args["folder"]?.GetValue<string>() ?? "";
+        var kind = args["kind"]?.GetValue<string>() ?? "grid";
+        var searchTerm = args["searchTerm"]?.GetValue<string>()?.Trim() ?? "";
+        var game = SteamGameDiscovery.Discover().FirstOrDefault(x => string.Equals(x.InstallDirectory, folder, StringComparison.OrdinalIgnoreCase));
+        SteamGridDbGame? match = game is not null ? await _steamGridDb.ResolveSteamAppAsync(game.AppId) : null;
+        if (match is null && long.TryParse(searchTerm, out _)) match = await _steamGridDb.ResolveSteamAppAsync(searchTerm);
+        if (match is null && searchTerm.Length > 0) match = (await _steamGridDb.SearchAsync(searchTerm)).FirstOrDefault();
+        if (match is null) throw new InvalidOperationException("SteamGridDB game was not found. Try a different game name or Steam AppID.");
+        var entryId = game?.AppId ?? folder;
+        if (string.IsNullOrWhiteSpace(entryId)) entryId = "manual-" + match.Id;
+        var type = kind switch { "background" => SteamGridDbArtworkType.Hero, "logo" => SteamGridDbArtworkType.Logo, "icon" => SteamGridDbArtworkType.Icon, _ => SteamGridDbArtworkType.Grid };
+        var artwork = await _steamGridDb.GetArtworkAsync(match.Id, type);
+        foreach (var art in artwork) { _artworkResults[art.Id] = art; _artworkTargets[art.Id] = entryId; }
+        return artwork.Select(x => new { id = x.Id, thumb = x.Thumb, url = x.Url, x.Width, x.Height, type = type.ToString() }).Cast<object>().ToArray();
+    }
+
+    private async Task<object> ApplyGameArtworkAsync(JsonObject args)
+    {
+        var folder = args["folder"]?.GetValue<string>() ?? "";
+        var kind = args["kind"]?.GetValue<string>() ?? "grid";
+        var artworkId = args["artworkId"]?.GetValue<long>() ?? 0;
+        if (!_artworkResults.TryGetValue(artworkId, out var artwork)) throw new InvalidOperationException("Artwork selection expired. Search again.");
+        var game = SteamGameDiscovery.Discover().FirstOrDefault(x => string.Equals(x.InstallDirectory, folder, StringComparison.OrdinalIgnoreCase));
+        var entryId = game?.AppId ?? (_artworkTargets.TryGetValue(artworkId, out var target) ? target : folder);
+        if (string.IsNullOrWhiteSpace(entryId)) throw new InvalidOperationException("Artwork target was not found.");
+        var type = kind switch { "background" => SteamGridDbArtworkType.Hero, "logo" => SteamGridDbArtworkType.Logo, "icon" => SteamGridDbArtworkType.Icon, _ => SteamGridDbArtworkType.Grid };
+        var path = await _steamGridDb.DownloadAsync(artwork, entryId, type);
+        var entries = await _library.LoadAsync(); var entry = entries.FirstOrDefault(x => x.Id == entryId);
+        if (entry is not null) { var slot = kind switch { "background" => entry.Artwork.Hero, "logo" => entry.Artwork.Logo, "icon" => entry.Artwork.Icon, "vertical" => entry.Artwork.VerticalCover, _ => entry.Artwork.Cover }; slot.Path = path; slot.Source = ArtworkSource.SteamGridDbSelected; await _library.SaveAsync(entries); }
+        return new { ok = true, path = AssetUri(path) };
+    }
+
+    private async Task<object> SetGameFlagAsync(JsonObject args)
+    {
+        var folder = args["folder"]?.GetValue<string>() ?? ""; var flag = args["flag"]?.GetValue<string>() ?? "";
+        var game = SteamGameDiscovery.Discover().FirstOrDefault(x => string.Equals(x.InstallDirectory, folder, StringComparison.OrdinalIgnoreCase)) ?? throw new InvalidOperationException("Steam game was not found.");
+        var entries = await _library.LoadAsync(); var entry = entries.FirstOrDefault(x => x.Id == game.AppId);
+        if (entry is null) { entry = new LibraryEntry { Id=game.AppId, Name=game.Name, Category="game", Kind=ShortcutKind.Uri, Target=$"steam://rungameid/{game.AppId}" }; entries.Add(entry); }
+        if (flag == "favorite") entry.IsFavorite = !entry.IsFavorite; else if (flag == "pin") entry.IsPinned = !entry.IsPinned; else throw new InvalidDataException("Unsupported game flag.");
+        await _library.SaveAsync(entries); return new { ok=true, entry.IsFavorite, entry.IsPinned };
+    }
+
+    private async Task<object> ResetGameArtworkAsync(JsonObject args)
+    {
+        if (_scrapeCancellation is { IsCancellationRequested: false }) throw new InvalidOperationException("Cancel the active scraping job before resetting artwork.");
+        var scope = args["scope"]?.GetValue<string>() ?? "automatic"; var folder = args["folder"]?.GetValue<string>();
+        var steam = string.IsNullOrWhiteSpace(folder) ? null : SteamGameDiscovery.Discover().FirstOrDefault(x => string.Equals(x.InstallDirectory, folder, StringComparison.OrdinalIgnoreCase));
+        var onlyId = steam?.AppId ?? (string.IsNullOrWhiteSpace(folder) ? null : folder);
+        var entries = await _library.LoadAsync();
+        foreach (var discovered in SteamGameDiscovery.Discover().Where(x => onlyId is null || x.AppId == onlyId))
+            if (!entries.Any(x => x.Id == discovered.AppId)) entries.Add(new LibraryEntry { Id = discovered.AppId, Name = discovered.Name, Category = "game", Kind = ShortcutKind.Uri, Target = $"steam://rungameid/{discovered.AppId}", SteamAppId = discovered.AppId });
+        var managedFiles = new List<string>();
+        foreach (var entry in entries.Where(x => onlyId is null || x.Id == onlyId))
+        {
+            entry.SuppressAutomaticArtwork = true;
+            foreach (var slot in new[] { entry.Artwork.Icon, entry.Artwork.Cover, entry.Artwork.VerticalCover, entry.Artwork.Hero, entry.Artwork.Logo, entry.Artwork.PreviewVideo, entry.Artwork.BackgroundMusic })
+                if (scope == "all" || slot.Source is ArtworkSource.SteamGridDbAutomatic or ArtworkSource.SteamLocal or ArtworkSource.SteamOfficial or ArtworkSource.Fallback) { if (!string.IsNullOrWhiteSpace(slot.Path)) managedFiles.Add(slot.Path); slot.Path = null; slot.Source = ArtworkSource.None; }
+        }
+        await _library.SaveAsync(entries);
+        foreach (var path in managedFiles.Distinct(StringComparer.OrdinalIgnoreCase)) try { if (File.Exists(path)) File.Delete(path); } catch { }
+        var protectedPaths = scope == "all" ? new HashSet<string>(StringComparer.OrdinalIgnoreCase) : entries.SelectMany(x => new[] { x.Artwork.Icon, x.Artwork.Cover, x.Artwork.VerticalCover, x.Artwork.Hero, x.Artwork.Logo, x.Artwork.PreviewVideo, x.Artwork.BackgroundMusic }).Where(x => (x.Source is ArtworkSource.Manual or ArtworkSource.SteamGridDbSelected) && !string.IsNullOrWhiteSpace(x.Path)).Select(x => Path.GetFullPath(x.Path!)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var roots = scope == "all" ? new[] { AllyShellPaths.SteamGridDbArtwork, AllyShellPaths.RawgArtwork, AllyShellPaths.CustomArtwork } : new[] { AllyShellPaths.SteamGridDbArtwork, AllyShellPaths.RawgArtwork };
+        foreach (var root in roots) { var searchRoot = onlyId is null ? root : Path.Combine(root, onlyId); if (Directory.Exists(searchRoot)) foreach (var file in Directory.EnumerateFiles(searchRoot, "*", SearchOption.AllDirectories).ToArray()) try { if (!protectedPaths.Contains(Path.GetFullPath(file))) File.Delete(file); } catch { } }
+        if (Directory.Exists(AllyShellPaths.ThumbnailCache)) foreach (var file in Directory.EnumerateFiles(AllyShellPaths.ThumbnailCache, "*", SearchOption.AllDirectories).ToArray()) try { File.Delete(file); } catch { }
+        _assets.Clear(); return new { ok = true };
+    }
+
+    private async Task<LibraryEntry> ResolveMusicEntryAsync(string folder)
+    {
+        var entries = await _library.LoadAsync(); var steam = SteamGameDiscovery.Discover().FirstOrDefault(x => string.Equals(x.InstallDirectory, folder, StringComparison.OrdinalIgnoreCase));
+        var id = steam?.AppId ?? folder; var entry = entries.FirstOrDefault(x => x.Id == id);
+        if (entry is null) { entry = new LibraryEntry { Id=id, Name=steam?.Name ?? id, Category="game", Kind=steam is null ? ShortcutKind.Exe : ShortcutKind.Uri, Target=steam is null ? "" : $"steam://rungameid/{id}", SteamAppId=steam?.AppId }; entries.Add(entry); await _library.SaveAsync(entries); }
+        return entry;
+    }
+
+    private async Task<object[]> SearchGameMusicAsync(JsonObject args)
+    {
+        var term = args["term"]?.GetValue<string>()?.Trim() ?? ""; if (term.Length == 0) throw new InvalidDataException("Music search term is required.");
+        return await SearchYtDlpResultsAsync(term, args["fallbackTerms"] as JsonArray, CancellationToken.None);
+    }
+
+    private static string YtDlpPath => Path.Combine(AppContext.BaseDirectory, "tools", "yt-dlp.exe");
+    private async Task<object[]> SearchYtDlpResultsAsync(string term, JsonArray? fallbackTerms, CancellationToken token)
+    {
+        if (!File.Exists(YtDlpPath)) throw new FileNotFoundException("yt-dlp.exe was not found.");
+        var queries = new[] { term }.Concat(fallbackTerms?.Select(x => x?.GetValue<string>() ?? "") ?? []).Where(x => x.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase);
+        var output = new List<object>();
+        foreach (var query in queries)
+        {
+            var psi = new ProcessStartInfo(YtDlpPath, $"ytsearch10:{QuoteProcess(query)} --flat-playlist --dump-single-json --no-warnings --skip-download --socket-timeout 15 --retries 1 --extractor-retries 1") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = AppContext.BaseDirectory };
+            using var process = Process.Start(psi) ?? throw new InvalidOperationException("Unable to start yt-dlp.");
+            var stderrTask = process.StandardError.ReadToEndAsync(token); var json = await process.StandardOutput.ReadToEndAsync(token); await process.WaitForExitAsync(token); var stderr = await stderrTask; if (process.ExitCode != 0) { GameMusicLog($"Search failed query={query} exitCode={process.ExitCode} error={stderr.Trim()}"); continue; }
+            using var doc = JsonDocument.Parse(json); if (!doc.RootElement.TryGetProperty("entries", out var entries)) continue;
+            foreach (var item in entries.EnumerateArray()) { var id=item.TryGetProperty("id",out var i)?i.GetString():null; var title=item.TryGetProperty("title",out var t)?t.GetString():null; if(string.IsNullOrWhiteSpace(id)||string.IsNullOrWhiteSpace(title))continue; var score=ScoreMusicResult(term,title!,""); if(score<4)continue; output.Add(new { url=$"https://www.youtube.com/watch?v={id}", title, artist="", provider="yt-dlp", mediaId=id, duration="", sourceType="YtDlpReference", score, searchQuery=query }); }
+            if (output.Count > 0) break;
+        }
+        return output.GroupBy(x => ((dynamic)x).mediaId).Select(x=>x.OrderByDescending(v=>(int)((dynamic)v).score).First()).Take(12).ToArray();
+    }
+    private async Task<object> ResolveYtDlpAudioAsync(JsonObject args)
+    {
+        var id=args["mediaId"]?.GetValue<string>()?.Trim()??""; if(id.Length==0||!File.Exists(YtDlpPath)) throw new InvalidDataException("A yt-dlp media ID is required.");
+        if (_resolvedAudio.TryGetValue(id, out var cached) && cached.expiresAt > DateTimeOffset.UtcNow.AddSeconds(30)) { GameMusicLog($"Resolver cache hit mediaId={id} remainingMs={(cached.expiresAt-DateTimeOffset.UtcNow).TotalMilliseconds:F0}"); return cached; }
+        _resolvedAudio.TryRemove(id, out _);
+        var lazy=_resolveInflight.GetOrAdd(id,key=>new Lazy<Task<ResolvedAudio>>(()=>ResolveYtDlpAudioCoreAsync(key),LazyThreadSafetyMode.ExecutionAndPublication));
+        if (lazy.IsValueCreated) GameMusicLog($"Resolver joined in-flight mediaId={id}");
+        try { var resolved=await lazy.Value; _resolvedAudio[id]=resolved; return resolved; }
+        finally { _resolveInflight.TryRemove(id,out _); }
+    }
+
+    private async Task<ResolvedAudio> ResolveYtDlpAudioCoreAsync(string id)
+    {
+        var resolveStarted=Stopwatch.GetTimestamp();
+        GameMusicLog($"Resolver invoked provider=yt-dlp mediaId={id}");
+        var psi=new ProcessStartInfo(YtDlpPath,$"https://www.youtube.com/watch?v={QuoteProcess(id)} --format bestaudio --dump-single-json --no-warnings --no-playlist --socket-timeout 15 --retries 1"){RedirectStandardOutput=true,RedirectStandardError=true,UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=AppContext.BaseDirectory};using var p=Process.Start(psi)??throw new InvalidOperationException("Unable to start yt-dlp.");GameMusicLog("Resolver process started");var errorTask=p.StandardError.ReadToEndAsync();var json=await p.StandardOutput.ReadToEndAsync();var error=await errorTask;await p.WaitForExitAsync();GameMusicLog($"Resolver exit code={p.ExitCode}");if(p.ExitCode!=0){GameMusicLog($"Resolver error={error.Trim()}");throw new InvalidOperationException($"yt-dlp failed: {error.Trim()}");}
+        using var doc=JsonDocument.Parse(json);var root=doc.RootElement;var rawUrl=root.TryGetProperty("url",out var urlNode)?urlNode.GetString():null;if(!Uri.TryCreate(rawUrl,UriKind.Absolute,out var streamUri)){GameMusicLog("Resolver error=invalid stream URL");throw new InvalidOperationException("yt-dlp returned no playable audio stream.");}var format=root.TryGetProperty("format",out var formatNode)?formatNode.GetString()??"unknown":"unknown";var ext=root.TryGetProperty("ext",out var extNode)?extNode.GetString()??"":"";var contentType=ext switch{"m4a"=>"audio/mp4","mp3"=>"audio/mpeg","webm"=>"audio/webm","opus"=>"audio/ogg",_=>"application/octet-stream"};var headers=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);if(root.TryGetProperty("http_headers",out var headerNode))foreach(var property in headerNode.EnumerateObject())if(property.Value.ValueKind==JsonValueKind.String)headers[property.Name]=property.Value.GetString()!;var expiresAt=DateTimeOffset.UtcNow.AddMinutes(10);var expireValue=System.Web.HttpUtility.ParseQueryString(streamUri.Query)["expire"];if(long.TryParse(expireValue,out var unixExpire))expiresAt=DateTimeOffset.FromUnixTimeSeconds(unixExpire).AddMinutes(-1);var token=Guid.NewGuid().ToString("N");_onlineStreams[token]=new OnlineStream(streamUri,headers,contentType,format,expiresAt);var elapsed=Stopwatch.GetElapsedTime(resolveStarted).TotalMilliseconds;GameMusicLog($"Stream resolved format={format} mediaType={contentType} headers={string.Join(',',headers.Keys)} resolveMs={elapsed:F0} expiresAt={expiresAt:O}");GameMusicLog("Resolver response created properties=ok,url,mediaId,format,contentType,expiresAt urlPresent=true");return new ResolvedAudio(true,$"https://allyshell.stream/{token}",id,format,contentType,expiresAt);
+    }
+    private static string QuoteProcess(string value) => $"\"{value.Replace("\"", "\\\"")}\"";
+    private void GameMusicLog(string message)
+    {
+        AppendLog("GameMusic", message);
+        Debug.WriteLine($"[GameMusic] {message}");
+    }
+
+    private void AppendLog(string level, string message)
+    {
+        lock (_logLock)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_logPath) ?? throw new InvalidOperationException("Log directory is unavailable."));
+            using var stream = new FileStream(_logPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
+            using var writer = new StreamWriter(stream, new UTF8Encoding(false));
+            writer.WriteLine($"{DateTimeOffset.Now:O} [{level}] {message}");
+            writer.Flush(); stream.Flush(true);
+        }
+    }
+    private static string? ExtractYouTubeVideoId(string value)
+    {
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri)) return null;
+        if (uri.Host.Equals("youtu.be", StringComparison.OrdinalIgnoreCase)) return uri.AbsolutePath.Trim('/').Split('/')[0];
+        if (!uri.Host.EndsWith("youtube.com", StringComparison.OrdinalIgnoreCase)) return null;
+        var query = System.Web.HttpUtility.ParseQueryString(uri.Query)["v"];
+        if (!string.IsNullOrWhiteSpace(query)) return query;
+        var parts = uri.AbsolutePath.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length >= 2 && parts[0] is "shorts" or "embed" or "live" ? parts[1] : null;
+    }
+
+    private sealed record MusicSearchResult(string url,string title,string artist,string provider,string mediaId,string duration,string sourceType,int score,string searchQuery);
+    private static async Task<MusicSearchResult[]> SearchMusicResultsAsync(string term, string apiKey, JsonArray? fallbackTerms, CancellationToken token=default)
+    {
+        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        var queries = new List<string> { term };
+        if (fallbackTerms is not null) queries.AddRange(fallbackTerms.Select(x => x?.GetValue<string>() ?? "").Where(x => x.Length > 0));
+        var all = new List<MusicSearchResult>();
+        foreach (var query in queries.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var endpoint = $"https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=25&q={Uri.EscapeDataString(query)}&key={Uri.EscapeDataString(apiKey.Trim())}";
+            using var response = await client.GetAsync(endpoint, token); response.EnsureSuccessStatusCode();
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStreamAsync(token));
+            foreach (var item in doc.RootElement.GetProperty("items").EnumerateArray())
+            {
+                var id = item.GetProperty("id").GetProperty("videoId").GetString() ?? "";
+                var snippet = item.GetProperty("snippet"); var title = snippet.GetProperty("title").GetString() ?? ""; var channel = snippet.GetProperty("channelTitle").GetString() ?? "";
+                var score = ScoreMusicResult(term, title, channel); if (score < 4) continue;
+                all.Add(new MusicSearchResult($"https://www.youtube.com/watch?v={id}", title, channel, "YouTube", id, "", "YouTubeReference", score, query));
+            }
+        }
+        var selected = all.GroupBy(x => x.mediaId, StringComparer.OrdinalIgnoreCase).Select(x => x.OrderByDescending(r => r.score).First()).OrderByDescending(x => x.score).ThenBy(x => x.title, StringComparer.OrdinalIgnoreCase).Take(12).ToArray();
+        if (selected.Length == 0) return selected;
+        var durations = await GetVideoDurationsAsync(client, selected.Select(x => x.mediaId), apiKey, token);
+        return selected.Select(x => x with { duration = durations.TryGetValue(x.mediaId, out var d) ? d : "" }).ToArray();
+    }
+
+    private static async Task<Dictionary<string, string>> GetVideoDurationsAsync(HttpClient client, IEnumerable<string> ids, string apiKey, CancellationToken token)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); var joined = string.Join(',', ids);
+        using var response = await client.GetAsync($"https://www.googleapis.com/youtube/v3/videos?part=contentDetails&id={Uri.EscapeDataString(joined)}&key={Uri.EscapeDataString(apiKey.Trim())}", token); if (!response.IsSuccessStatusCode) return result;
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStreamAsync(token));
+        foreach (var item in doc.RootElement.GetProperty("items").EnumerateArray()) { var id = item.GetProperty("id").GetString() ?? ""; var raw = item.GetProperty("contentDetails").GetProperty("duration").GetString() ?? ""; result[id] = FormatIsoDuration(raw); }
+        return result;
+    }
+
+    private static string FormatIsoDuration(string raw)
+    {
+        var match = Regex.Match(raw, "^PT(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)S)?$"); if (!match.Success) return "";
+        var h = int.TryParse(match.Groups[1].Value, out var hv) ? hv : 0; var m = int.TryParse(match.Groups[2].Value, out var mv) ? mv : 0; var s = int.TryParse(match.Groups[3].Value, out var sv) ? sv : 0;
+        return h > 0 ? $"{h}:{m:00}:{s:00}" : $"{m}:{s:00}";
+    }
+
+    private static int ScoreMusicResult(string gameName, string title, string channel)
+    {
+        var normalizedGame = gameName.Replace(" Main Theme", "", StringComparison.OrdinalIgnoreCase).Trim(); var t = title.ToLowerInvariant(); var c = channel.ToLowerInvariant(); var score = 0;
+        if (t.Contains(normalizedGame.ToLowerInvariant())) score += 6; if (t.Contains("main theme")) score += 6; if (t.Contains("main menu")) score += 6; if (t.Contains("title theme")) score += 5;
+        if (t.Contains("ost") || t.Contains("original soundtrack") || t.Contains("soundtrack")) score += 4; if (c.Contains("official") || c.Contains("soundtrack")) score += 3;
+        if (new[] { "reaction", "gameplay", "walkthrough", "review", "remix", "cover", "extended", "10 hours", "1 hour" }.Any(t.Contains)) score -= 10;
+        return score;
+    }
+
+    private string? MusicPlaybackUri(LibraryEntry? entry)
+    {
+        if (entry is null) return null;
+        if (entry.MusicSourceType == MusicSourceType.LocalAudioFile && !string.IsNullOrWhiteSpace(entry.LocalAudioPath)) return AssetUri(entry.LocalAudioPath);
+        if (entry.MusicSourceType == MusicSourceType.OnlineAudioStream && !string.IsNullOrWhiteSpace(entry.MusicSourceUrl)) return entry.MusicSourceUrl;
+        if (entry.MusicSourceType == MusicSourceType.None && !string.IsNullOrWhiteSpace(entry.Artwork.BackgroundMusic.Path)) return AssetUri(entry.Artwork.BackgroundMusic.Path);
+        return null;
+    }
+
+    private string? LocalMusicFallbackUri(LibraryEntry? entry)
+    {
+        if (entry is null || string.IsNullOrWhiteSpace(entry.Artwork.BackgroundMusic.Path)) return null;
+        if (entry.MusicSourceType == MusicSourceType.LocalAudioFile) return null;
+        return AssetUri(entry.Artwork.BackgroundMusic.Path);
+    }
+
+    private static bool MigrateLegacyMusic(List<LibraryEntry> entries)
+    {
+        var changed = false;
+        foreach (var e in entries)
+        {
+            if (!e.IsManualMusicAssignment && string.Equals(e.ThemeMusicProvider, "iTunes Preview", StringComparison.OrdinalIgnoreCase)) { e.ThemeMusicUrl = null; e.ThemeMusicProvider = null; e.MusicSourceType = MusicSourceType.None; e.MusicSourceUrl = null; e.MusicMediaId = null; e.MusicTrackTitle = null; changed = true; }
+            if (e.MusicSourceType == MusicSourceType.None && !string.IsNullOrWhiteSpace(e.Artwork.BackgroundMusic.Path)) { e.MusicSourceType = MusicSourceType.LocalAudioFile; e.LocalAudioPath = e.Artwork.BackgroundMusic.Path; e.MusicProvider = "Local"; changed = true; }
+            if (e.MusicSourceType == MusicSourceType.YouTubeReference && string.Equals(e.MusicProvider, "YouTube", StringComparison.OrdinalIgnoreCase)) { e.MusicProvider = "yt-dlp"; e.ThemeMusicProvider = "yt-dlp"; changed = true; }
+        }
+        return changed;
+    }
+
+    private async Task<object> SetGameMusicAsync(JsonObject args)
+    {
+        var folder=args["folder"]?.GetValue<string>()??""; var url=args["url"]?.GetValue<string>()?.Trim(); if (string.IsNullOrWhiteSpace(url)) throw new InvalidDataException("Music URL is required.");
+        if (!Uri.TryCreate(url,UriKind.Absolute,out var uri) || uri.Scheme is not ("http" or "https")) throw new InvalidDataException("Only HTTP/HTTPS music URLs are supported.");
+        var isYouTubeReference = url.Contains("youtube.com", StringComparison.OrdinalIgnoreCase) || url.Contains("youtu.be", StringComparison.OrdinalIgnoreCase);
+        var provider = args["provider"]?.GetValue<string>() ?? "Direct URL";
+        if (isYouTubeReference && !string.Equals(provider, "YouTube", StringComparison.OrdinalIgnoreCase) && !string.Equals(provider, "yt-dlp", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("YouTube links require the yt-dlp provider.");
+        var entry=await ResolveMusicEntryAsync(folder); var entries=await _library.LoadAsync(); entry=entries.First(x=>x.Id==entry.Id); entry.ThemeMusicUrl=isYouTubeReference?null:url; entry.ThemeMusicProvider=provider; entry.ThemeMusicIsManual=true; entry.MusicSourceType=isYouTubeReference?MusicSourceType.YouTubeReference:MusicSourceType.OnlineAudioStream; entry.MusicProvider=provider; entry.MusicSourceUrl=isYouTubeReference?url:url; entry.MusicMediaId=args["mediaId"]?.GetValue<string>() ?? (isYouTubeReference ? ExtractYouTubeVideoId(url) : null); entry.MusicTrackTitle=args["title"]?.GetValue<string>(); entry.MusicSearchQuery=args["searchQuery"]?.GetValue<string>(); entry.IsManualMusicAssignment=args["manual"]?.GetValue<bool>()!=false; await _library.SaveAsync(entries); Debug.WriteLine($"[GameMusic] Selected music provider={provider} mediaId={entry.MusicMediaId} sourceType={entry.MusicSourceType}"); return new {ok=true};
+    }
+
+    private async Task<object> RemoveGameMusicAsync(JsonObject args)
+    {
+        var entry=await ResolveMusicEntryAsync(args["folder"]?.GetValue<string>()??""); var entries=await _library.LoadAsync(); entry=entries.First(x=>x.Id==entry.Id); entry.ThemeMusicUrl=null; entry.ThemeMusicProvider=null; entry.ThemeMusicIsManual=false; entry.MusicSourceType=MusicSourceType.None; entry.MusicProvider=null; entry.MusicMediaId=null; entry.MusicSourceUrl=null; entry.LocalAudioPath=null; entry.MusicTrackTitle=null; entry.MusicSearchQuery=null; entry.IsManualMusicAssignment=false; entry.Artwork.BackgroundMusic.Path=null; entry.Artwork.BackgroundMusic.Source=ArtworkSource.None; await _library.SaveAsync(entries); return new {ok=true};
+    }
+
+    private object StartMusicScrapeJob(JsonObject? args = null)
+    {
+        lock(_scrapeLock){if(_scrapeCancellation is {IsCancellationRequested:false})throw new InvalidOperationException("A scraping job is already running.");_musicScrapeErrors.Clear();_scrapeCancellation=new CancellationTokenSource();var id=Guid.NewGuid().ToString("N");var mode=args?["mode"]?.GetValue<string>()??"missing";_scrapeStatus=new{id,running=true,done=0,total=0,found=0,assigned=0,skipped=0,noMusicFound=0,playbackUnavailable=0,failed=0,current="",cancelled=false,type="music",mode,errors=Array.Empty<string>()};_=RunMusicScrapeJobAsync(id,mode,_scrapeCancellation.Token);return new{id};}
+    }
+    private async Task RunMusicScrapeJobAsync(string id,string mode,CancellationToken token)
+    {
+        var games=(await ScanLibraryAsync()).ToArray(); var entries=await _library.LoadAsync(); var done=0; var found=0; var assigned=0; var skipped=0; var noMusic=0; var unavailable=0; var failed=0;
+        foreach(var raw in games)
+        {
+            if(token.IsCancellationRequested) break;
+            var json=JsonSerializer.SerializeToNode(raw,JsonOptions)!.AsObject(); var folder=json["folder"]?.GetValue<string>()??""; var title=json["title"]?.GetValue<string>()??""; var steamAppId=json["steamAppId"]?.GetValue<string>(); var entryId=string.IsNullOrWhiteSpace(steamAppId)?folder:steamAppId; var entry=entries.FirstOrDefault(x=>string.Equals(x.Id,entryId,StringComparison.OrdinalIgnoreCase));
+            await PublishMusicScrapeProgressAsync(id,true,done,games.Length,title,found,assigned,skipped,noMusic,unavailable,failed,false); done++;
+            if(entry is null && !string.IsNullOrWhiteSpace(entryId)){entry=new LibraryEntry{Id=entryId,Name=title,Target=!string.IsNullOrWhiteSpace(steamAppId)?$"steam://rungameid/{steamAppId}":json["launch"]?.GetValue<string>()??"",WorkingDirectory=Directory.Exists(folder)?folder:null,Kind=!string.IsNullOrWhiteSpace(steamAppId)?ShortcutKind.Uri:ShortcutKind.Exe,SteamAppId=steamAppId,Category="Games"};entries.Add(entry);GameMusicLog($"Scrape created persistent entry gameId={entryId} gameName={title}");}
+            if(entry is null){failed++;_musicScrapeErrors.Add($"{title}: library entry not found");continue;}
+            if(entry.IsManualMusicAssignment){skipped++;continue;}
+            if(mode!="all"&&entry.MusicSourceType!=MusicSourceType.None){skipped++;continue;}
+            var query=$"{title} Main Theme";
+            try
+            {
+                var rows=await SearchYtDlpResultsAsync(query,new JsonArray($"{title} Theme Music",$"{title} Main Menu Theme",$"{title} OST"),token); found+=rows.Length;
+                if(rows.Length==0){noMusic++;_musicScrapeErrors.Add($"{title}: no music found");continue;}
+                var node=JsonSerializer.SerializeToNode(rows[0])!.AsObject(); entry.MusicProvider="yt-dlp"; entry.MusicMediaId=node["mediaId"]?.GetValue<string>(); entry.MusicSourceUrl=node["url"]?.GetValue<string>(); entry.MusicTrackTitle=node["title"]?.GetValue<string>(); entry.MusicSearchQuery=node["searchQuery"]?.GetValue<string>(); entry.MusicSourceType=MusicSourceType.YouTubeReference; entry.IsManualMusicAssignment=false; entry.ThemeMusicUrl=null; entry.ThemeMusicProvider="yt-dlp"; entry.ThemeMusicIsManual=false; await _library.SaveAsync(entries); assigned++;
+            }
+            catch(Exception ex){failed++;_musicScrapeErrors.Add($"{title}: {ex.Message}");Debug.WriteLine($"[MusicScrape] gameId={folder} gameName={title} query={query} result=failed reason={ex.GetType().Name}:{ex.Message}");}
+        }
+        await PublishMusicScrapeProgressAsync(id,false,done,games.Length,"",found,assigned,skipped,noMusic,unavailable,failed,token.IsCancellationRequested); lock(_scrapeLock){_scrapeCancellation?.Dispose();_scrapeCancellation=null;}
+    }
+    private async Task<object> ResetGameMusicAsync(JsonObject args)
+    {
+        if(_scrapeCancellation is {IsCancellationRequested:false})throw new InvalidOperationException("Cancel the active scraping job before resetting music.");var all=args["scope"]?.GetValue<string>()=="all";var entries=await _library.LoadAsync();foreach(var e in entries){if(all||!e.IsManualMusicAssignment){e.ThemeMusicUrl=null;e.ThemeMusicProvider=null;e.ThemeMusicIsManual=false;e.MusicSourceType=MusicSourceType.None;e.MusicProvider=null;e.MusicMediaId=null;e.MusicSourceUrl=null;e.LocalAudioPath=null;e.MusicTrackTitle=null;e.MusicSearchQuery=null;e.IsManualMusicAssignment=false;}if(all){e.Artwork.BackgroundMusic.Path=null;e.Artwork.BackgroundMusic.Source=ArtworkSource.None;}}await _library.SaveAsync(entries);return new{ok=true};
+    }
+
+    private void ShutdownApplication()
+    {
+        _scrapeCancellation?.Cancel(); _launchCancellation?.Cancel(); SetExternalSuspended(true);
+        window.Dispatcher.BeginInvoke(async () => { try { await EmitAsync("app-shutdown", new { }); } catch { } try { webView.Dispose(); } catch { } try { window.Close(); } catch { } Application.Current.Shutdown(); });
+    }
+
+    private async Task<object> ScrapeGameAsync(JsonObject args)
+    {
+        var folder = args["folder"]?.GetValue<string>() ?? "";
+        var game = SteamGameDiscovery.Discover().FirstOrDefault(x =>
+            string.Equals(x.InstallDirectory, folder, StringComparison.OrdinalIgnoreCase));
+        if (game is null) throw new InvalidOperationException("This entry has no Steam AppID. Search by name is not available yet.");
+        if (string.IsNullOrWhiteSpace(DpapiSecretStore.Load(AllyShellPaths.SecretFile)))
+            throw new InvalidOperationException("SteamGridDB API key is missing.");
+        var match = await _steamGridDb.ResolveSteamAppAsync(game.AppId);
+        if (match is null) throw new InvalidOperationException($"No SteamGridDB match was found for Steam AppID {game.AppId}.");
+        var grid = (await _steamGridDb.GetArtworkAsync(match.Id, SteamGridDbArtworkType.Grid)).FirstOrDefault();
+        var hero = (await _steamGridDb.GetArtworkAsync(match.Id, SteamGridDbArtworkType.Hero)).FirstOrDefault();
+        if (grid is null && hero is null) throw new InvalidOperationException("The game was found, but no grid or hero artwork is available.");
+        string? icon = null, background = null;
+        if (grid is not null) icon = await _steamGridDb.DownloadAsync(grid, game.AppId, SteamGridDbArtworkType.Grid);
+        if (hero is not null) background = await _steamGridDb.DownloadAsync(hero, game.AppId, SteamGridDbArtworkType.Hero);
+        return new { ok = true, name = match.Name, icon, background, message = $"Artwork downloaded for {match.Name}." };
+    }
+
+    private async Task<int> ScrapeSteamLibraryAsync()
+    {
+        if (string.IsNullOrWhiteSpace(DpapiSecretStore.Load(AllyShellPaths.SecretFile)))
+            throw new InvalidOperationException("SteamGridDB API key is missing.");
+        var count = 0;
+        foreach (var game in SteamGameDiscovery.Discover())
+        {
+            var match = await _steamGridDb.ResolveSteamAppAsync(game.AppId);
+            if (match is null) continue;
+            var grid = (await _steamGridDb.GetArtworkAsync(match.Id, SteamGridDbArtworkType.Grid)).FirstOrDefault();
+            var hero = (await _steamGridDb.GetArtworkAsync(match.Id, SteamGridDbArtworkType.Hero)).FirstOrDefault();
+            if (grid is not null) { await _steamGridDb.DownloadAsync(grid, game.AppId, SteamGridDbArtworkType.Grid); count++; }
+            if (hero is not null) await _steamGridDb.DownloadAsync(hero, game.AppId, SteamGridDbArtworkType.Hero);
+        }
+        return count;
+    }
+
+    private object StartScrapeJob()
+    {
+        lock (_scrapeLock)
+        {
+            if (_scrapeCancellation is { IsCancellationRequested: false }) throw new InvalidOperationException("A game artwork scraping job is already running.");
+            _scrapeCancellation = new CancellationTokenSource();
+            var id = Guid.NewGuid().ToString("N");
+            _scrapeStatus = new { id, running = true, done = 0, total = 0, completed = 0, failed = 0, current = "", cancelled = false };
+            _ = RunScrapeJobAsync(id, _scrapeCancellation.Token);
+            return new { id };
+        }
+    }
+
+    private async Task RunScrapeJobAsync(string id, CancellationToken token)
+    {
+        var games = SteamGameDiscovery.Discover().ToArray(); var completed = 0; var failed = 0;
+        var settings = (await LoadFrontendSettingsAsync()).AsObject(); var scrape = settings["scrape"] as JsonObject;
+        var providers = (scrape?["enabledProviders"] as JsonArray)?.Select(x => x?.GetValue<string>() ?? "").ToHashSet(StringComparer.OrdinalIgnoreCase) ?? new HashSet<string>(["steamgridDb"], StringComparer.OrdinalIgnoreCase);
+        for (var index = 0; index < games.Length && !token.IsCancellationRequested; index++)
+        {
+            var game = games[index];
+            await PublishScrapeProgressAsync(id, true, index, games.Length, completed, failed, game.Name, false);
+            try
+            {
+                var found = false;
+                if (providers.Contains("steamgriddb"))
+                {
+                    var match = await _steamGridDb.ResolveSteamAppAsync(game.AppId, token);
+                    if (match is not null)
+                    {
+                        var grid = (await _steamGridDb.GetArtworkAsync(match.Id, SteamGridDbArtworkType.Grid, token)).FirstOrDefault();
+                        var hero = (await _steamGridDb.GetArtworkAsync(match.Id, SteamGridDbArtworkType.Hero, token)).FirstOrDefault();
+                        string? gridPath = null, heroPath = null;
+                        if (grid is not null && PreferredArtwork(game.AppId, "grid", null) is null) { gridPath = await _steamGridDb.DownloadAsync(grid, game.AppId, SteamGridDbArtworkType.Grid, token); found = true; }
+                        if (hero is not null && PreferredArtwork(game.AppId, "hero", null) is null) { heroPath = await _steamGridDb.DownloadAsync(hero, game.AppId, SteamGridDbArtworkType.Hero, token); found = true; }
+                        if (gridPath is not null || heroPath is not null)
+                        {
+                            var library = await _library.LoadAsync(); var entry = library.FirstOrDefault(x => x.Id == game.AppId);
+                            if (entry is null) { entry = new LibraryEntry { Id = game.AppId, Name = game.Name, Category = "game", Kind = ShortcutKind.Uri, Target = $"steam://rungameid/{game.AppId}", SteamAppId = game.AppId }; library.Add(entry); }
+                            if (gridPath is not null) { entry.Artwork.Cover.Path = gridPath; entry.Artwork.Cover.Source = ArtworkSource.SteamGridDbAutomatic; }
+                            if (heroPath is not null) { entry.Artwork.Hero.Path = heroPath; entry.Artwork.Hero.Source = ArtworkSource.SteamGridDbAutomatic; }
+                            entry.SuppressAutomaticArtwork = false; await _library.SaveAsync(library);
+                        }
+                    }
+                }
+                if (providers.Contains("rawg") && PreferredArtwork(game.AppId, "hero", null) is null) found |= await TryRawgHeroAsync(game.Name, game.AppId, token);
+                if (!found && PreferredArtwork(game.AppId, "grid", game.CoverPath) is null) throw new InvalidOperationException("Artwork not found");
+                completed++;
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { break; }
+            catch (Exception ex) { failed++; Debug.WriteLine($"Artwork scrape failed appId={game.AppId} type={ex.GetType().Name} message={ex.Message}"); }
+            await PublishScrapeProgressAsync(id, true, index + 1, games.Length, completed, failed, game.Name, false);
+        }
+        await PublishScrapeProgressAsync(id, false, Math.Min(completed + failed, games.Length), games.Length, completed, failed, "", token.IsCancellationRequested);
+        lock (_scrapeLock) { _scrapeCancellation?.Dispose(); _scrapeCancellation = null; }
+    }
+
+    private static async Task<bool> TryRawgHeroAsync(string name, string entryId, CancellationToken token)
+    {
+        var key = DpapiSecretStore.Load(AllyShellPaths.RawgSecretFile); if (string.IsNullOrWhiteSpace(key)) return false;
+        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+        using var response = await client.GetAsync($"https://api.rawg.io/api/games?key={Uri.EscapeDataString(key.Trim())}&search={Uri.EscapeDataString(name)}&page_size=1", token); if (!response.IsSuccessStatusCode) return false;
+        await using var stream = await response.Content.ReadAsStreamAsync(token); using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: token);
+        var result = doc.RootElement.GetProperty("results").EnumerateArray().FirstOrDefault(); if (result.ValueKind == JsonValueKind.Undefined || !result.TryGetProperty("background_image", out var image) || image.ValueKind != JsonValueKind.String) return false;
+        var url = image.GetString(); if (string.IsNullOrWhiteSpace(url)) return false; var extension = Path.GetExtension(new Uri(url).AbsolutePath); if (string.IsNullOrWhiteSpace(extension)) extension = ".jpg";
+        AllyShellPaths.EnsureCreated(); var folder = Path.Combine(AllyShellPaths.RawgArtwork, entryId); Directory.CreateDirectory(folder); var path = Path.Combine(folder, "hero" + extension);
+        using var download = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token); if (!download.IsSuccessStatusCode) return false; await using var input = await download.Content.ReadAsStreamAsync(token); await using var output = File.Create(path); await input.CopyToAsync(output, token); return true;
+    }
+
+    private async Task PublishScrapeProgressAsync(string id, bool running, int done, int total, int completed, int failed, string current, bool cancelled)
+    {
+        var status = new { id, running, done, total, completed, failed, remaining = Math.Max(0, total - done), current, cancelled };
+        _scrapeStatus = status; await EmitAsync("scrape-progress", status); await EmitAsync("xmb-progress", status);
+    }
+
+    private async Task PublishMusicScrapeProgressAsync(string id, bool running, int done, int total, string current, int found, int assigned, int skipped, int noMusicFound, int playbackUnavailable, int failed, bool cancelled)
+    {
+        var status = new { id, running, done, total, remaining = Math.Max(0, total - done), current, found, assigned, skipped, noMusicFound, playbackUnavailable, failed, cancelled, type = "music", errors = _musicScrapeErrors.ToArray() };
+        _scrapeStatus = status; await EmitAsync("scrape-progress", status); await EmitAsync("xmb-progress", status);
+    }
+
+    private string? AssetUri(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
+        var token = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path))).ToLowerInvariant();
+        _assets[token] = Path.GetFullPath(path);
+        return $"https://allyshell.asset/{token}";
+    }
+
+    private async Task<object> LaunchGameAsync(JsonObject args)
+    {
+        var target = args["launch"]?.GetValue<string>();
+        if (string.IsNullOrWhiteSpace(target)) return new { ok = false, error = "Missing launch target" };
+        var folder = args["folder"]?.GetValue<string>() ?? "";
+        var arguments = args["args"] is JsonArray array
+            ? string.Join(' ', array.Select(x => QuoteArgument(x?.GetValue<string>() ?? "")))
+            : "";
+        var entry = (await _library.LoadAsync()).FirstOrDefault(x => string.Equals(x.Id, folder, StringComparison.OrdinalIgnoreCase));
+        entry ??= new LibraryEntry
+        {
+            Id = target.StartsWith("steam://", StringComparison.OrdinalIgnoreCase) ? target[(target.LastIndexOf('/') + 1)..] : target,
+            Name = Path.GetFileNameWithoutExtension(target), Target = target, Arguments = arguments,
+            WorkingDirectory = Directory.Exists(folder) ? folder : null, Kind = ShortcutKind.Uri
+        };
+        _launchCancellation?.Cancel();
+        _launchCancellation = new CancellationTokenSource();
+        _ = TrackGameAsync(entry, _launchCancellation.Token);
+        return new { ok = true };
+    }
+
+    private async Task TrackGameAsync(LibraryEntry entry, CancellationToken token)
+    {
+        SetExternalSuspended(true);
+        await EmitAsync("external-state", new { running = true });
+        var ok = false;
+        try { ok = await _session.LaunchAndTrackAsync(entry, token); }
+        catch (Exception ex) { Debug.WriteLine($"Game session failed: {ex.Message}"); }
+        finally
+        {
+            try { await RestoreWindowAsync(); } catch (Exception ex) { Debug.WriteLine($"Window restore failed: {ex.Message}"); SetExternalSuspended(false); }
+            await EmitAsync("game-exited", new { ok });
+        }
+    }
+
+    private void RunSystemAction(string action)
+    {
+        switch (action)
+        {
+            case "desktop": case "minimize": window.WindowState = WindowState.Minimized; break;
+            case "sleep": Process.Start(new ProcessStartInfo("rundll32.exe", "powrprof.dll,SetSuspendState 0,1,0") { UseShellExecute = true }); break;
+            case "restart": Process.Start(new ProcessStartInfo("shutdown.exe", "/r /t 0") { UseShellExecute = true }); break;
+            case "shutdown": Process.Start(new ProcessStartInfo("shutdown.exe", "/s /t 0") { UseShellExecute = true }); break;
+            case "exit": ShutdownApplication(); break;
+            default: throw new UnauthorizedAccessException("Unsupported system action.");
+        }
+    }
+
+    private object OpenWebApp(JsonObject args)
+    {
+        var rawUrl = args["url"]?.GetValue<string>();
+        if (!Uri.TryCreate(rawUrl, UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https"))
+            return new { ok = false, error = "Invalid web address" };
+        var browser = FindBrowser();
+        if (browser is null) return new { ok = false, error = "Google Chrome or Microsoft Edge was not found" };
+        var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AllyShell", "WebApps");
+        Directory.CreateDirectory(profile);
+        var psi = new ProcessStartInfo(browser,
+            $"--app=\"{url.AbsoluteUri}\" --start-fullscreen --user-data-dir=\"{profile}\"")
+        { UseShellExecute = true };
+        try
+        {
+            var process = Process.Start(psi);
+            if (process is null) return new { ok = false, error = "Browser could not be started" };
+            _ = TrackExternalAppAsync(process);
+            return new { ok = true };
+        }
+        catch (Exception ex) { return new { ok = false, error = ex.Message }; }
+    }
+
+    private async Task TrackExternalAppAsync(Process process)
+    {
+        try { await Task.Run(() => process.WaitForInputIdle(5000)); } catch { }
+        SetExternalSuspended(true);
+        await EmitAsync("external-state", new { running = true });
+        await window.Dispatcher.InvokeAsync(window.Hide);
+        try { await process.WaitForExitAsync(); } catch { }
+        finally { await RestoreWindowAsync(); await EmitAsync("game-exited", new { ok=true }); }
+    }
+
+    private void SetExternalSuspended(bool suspended) => ExternalInputSuspensionChanged?.Invoke(suspended);
+
+    private async Task RestoreWindowAsync()
+    {
+        await window.Dispatcher.InvokeAsync(() =>
+        {
+            window.Show();
+            if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Maximized;
+            window.Activate();
+            webView.Focus();
+        });
+        await EmitAsync("external-state", new { running = false });
+        SetExternalSuspended(false);
+    }
+
+    private static string? FindBrowser()
+    {
+        var roots = new[]
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)
+        };
+        var candidates = roots.SelectMany(root => new[]
+        {
+            Path.Combine(root, "Google", "Chrome", "Application", "chrome.exe"),
+            Path.Combine(root, "Microsoft", "Edge", "Application", "msedge.exe")
+        });
+        return candidates.FirstOrDefault(File.Exists);
+    }
+
+    private static object ShowTouchKeyboard()
+    {
+        var tabTip = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles), "microsoft shared", "ink", "TabTip.exe");
+        var target = File.Exists(tabTip) ? tabTip : "osk.exe";
+        try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true }); return new { ok = true }; }
+        catch (Exception ex) { return new { ok = false, error = ex.Message }; }
+    }
+
+    private string? PickFile(JsonObject args)
+    {
+        var extensions = (args["exts"] as JsonArray)?.Select(x => x?.GetValue<string>()?.TrimStart('.')).Where(x => !string.IsNullOrWhiteSpace(x)).ToArray() ?? [];
+        var filter = extensions.Length == 0 ? "All files|*.*" : $"Supported files|{string.Join(';', extensions.Select(x => "*." + x))}|All files|*.*";
+        var dialog = new OpenFileDialog { Title = args["title"]?.GetValue<string>() ?? "Choose File", Filter = filter, CheckFileExists = true };
+        return dialog.ShowDialog(window) == true ? dialog.FileName : null;
+    }
+
+    private string? PickFolder(JsonObject args)
+    {
+        var dialog = new OpenFolderDialog { Title = args["title"]?.GetValue<string>() ?? "Choose Folder", Multiselect = false };
+        return dialog.ShowDialog(window) == true ? dialog.FolderName : null;
+    }
+
+    private static string QuoteArgument(string value) => value.Contains(' ') ? $"\"{value.Replace("\"", "\\\"")}\"" : value;
+
+    private async Task WriteLogAsync(JsonObject args)
+    {
+        var level = args["level"]?.GetValue<string>() ?? "info";
+        var message = args["msg"]?.GetValue<string>() ?? "";
+        await Task.Run(() => AppendLog(level, message));
+    }
+
+    private void Reply(string? id, bool ok, object? result, string? error)
+    {
+        if (id is null || webView.CoreWebView2 is null) return;
+        webView.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new
+        {
+            kind = "response",
+            id,
+            ok,
+            result,
+            error
+        }, JsonOptions));
+    }
+}
