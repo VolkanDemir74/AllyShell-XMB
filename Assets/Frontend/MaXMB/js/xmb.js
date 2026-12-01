@@ -1339,6 +1339,7 @@ export class Xmb {
       case "theme_bgimage": return this._themeBgImage();
       case "bgpl_new": return this._bgPlaylistNew();
       case "keybinds": return this._openKeybinds();
+      case "gamepad_select": return this._selectGamepad();
       case "theme_overlay": return this._themeOverlay();
       case "theme_overlayremove": return this._themeOverlayRemove();
       case "theme_bgremove": return this._themeBgRemove();

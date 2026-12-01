@@ -7,9 +7,9 @@
   <ItemsControl.ItemTemplate>
    <DataTemplate>
     <StackPanel Orientation="Horizontal" Margin="0,0,20,0" VerticalAlignment="Center">
-     <Image Source="{Binding IconPath}" Width="{Binding IconWidth}" Height="28" Stretch="Uniform"
+     <Image Source="{Binding IconPath, TargetNullValue={x:Null}, FallbackValue={x:Null}}" Width="{Binding IconWidth}" Height="28" Stretch="Uniform"
             VerticalAlignment="Center" Visibility="{Binding HasIcon, Converter={StaticResource BooleanToVisibility}}"/>
-     <Image Source="{Binding SecondaryIconPath}" Width="38" Height="28" Stretch="Uniform" Margin="4,0,0,0"
+     <Image Source="{Binding SecondaryIconPath, TargetNullValue={x:Null}, FallbackValue={x:Null}}" Width="38" Height="28" Stretch="Uniform" Margin="4,0,0,0"
             VerticalAlignment="Center" Visibility="{Binding HasSecondaryIcon, Converter={StaticResource BooleanToVisibility}}"/>
      <TextBlock Text="{Binding Fallback}" Foreground="#E7EAF0" FontWeight="SemiBold" FontSize="14"
                 VerticalAlignment="Center" Visibility="{Binding UseFallback, Converter={StaticResource BooleanToVisibility}}"/>

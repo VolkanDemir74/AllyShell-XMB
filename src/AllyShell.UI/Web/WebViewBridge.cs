@@ -126,6 +126,11 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
             case "save_settings":
                 await SaveFrontendSettingsAsync(args["settings"]);
                 return null;
+            case "gamepads_list":
+                return (window as MainWindow)?.GetGamepads() ?? new { selectedId = "auto", devices = Array.Empty<object>() };
+            case "gamepad_select":
+                (window as MainWindow)?.SelectGamepad(args["id"]?.GetValue<string>());
+                return (window as MainWindow)?.GetGamepads();
             case "list_users":
                 return await LoadLocalProfileAsync();
             case "save_user":
@@ -215,6 +220,7 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         {
             var settings = JsonNode.Parse(await File.ReadAllTextAsync(_settingsPath))!;
             var root = settings.AsObject();
+            (window as MainWindow)?.SelectGamepad(root["input"]?["controllerId"]?.GetValue<string>());
             ApplySecretMask(root);
             if (root["singleBootAudioMigrated"]?.GetValue<bool>() != true)
             {
@@ -241,7 +247,7 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
                 },
                 ["input"] = new JsonObject
                 {
-                    ["controller"] = true, ["keyboard"] = true, ["mouse"] = true, ["deadzone"] = 0.5
+                    ["controller"] = true, ["controllerId"] = "auto", ["keyboard"] = true, ["mouse"] = true, ["deadzone"] = 0.5
                 },
                 ["singleBootAudioMigrated"] = true,
                 ["graphics"] = new JsonObject
@@ -259,6 +265,7 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
     private async Task SaveFrontendSettingsAsync(JsonNode? data)
     {
         if (data is not JsonObject root) throw new InvalidDataException("Settings payload is missing.");
+        (window as MainWindow)?.SelectGamepad(root["input"]?["controllerId"]?.GetValue<string>());
         if (root["scrape"] is JsonObject scrape)
         {
             var key = scrape["sgdbKey"]?.GetValue<string>() ?? scrape["steamGridDbPassword"]?.GetValue<string>() ?? "";

@@ -12,8 +12,33 @@ public sealed class XInputGamepad
     public event Action<string>? ButtonReleased;
     public event Action<string>? ButtonRepeated;
     private Buttons _last;
+    private string _selectedControllerId = "auto";
     private readonly Dictionary<Buttons, (long Started, long Next)> _repeat = [];
     private readonly Dictionary<RawGameController, RawBuffers> _rawBuffers = [];
+    public string SelectedControllerId
+    {
+        get => Volatile.Read(ref _selectedControllerId);
+        set => Volatile.Write(ref _selectedControllerId, string.IsNullOrWhiteSpace(value) ? "auto" : value);
+    }
+
+    public IReadOnlyList<GamepadDeviceInfo> GetConnectedControllers()
+    {
+        var devices = new List<GamepadDeviceInfo> { new("auto", "Automatic (recommended)", "Auto") };
+        for (uint index = 0; index < MaxControllers; index++)
+            if (GetState(index, out _) == 0)
+                devices.Add(new($"xinput:{index}", $"XInput Controller {index + 1}", "XInput"));
+        try
+        {
+            foreach (var controller in RawGameController.RawGameControllers)
+            {
+                var name = string.IsNullOrWhiteSpace(controller.DisplayName) ? "Raw Game Controller" : controller.DisplayName;
+                var kind = controller.HardwareVendorId == SonyVendorId ? "PlayStation (Direct)" : "Windows Raw Input";
+                devices.Add(new(RawId(controller), name, kind));
+            }
+        }
+        catch (Exception) when (OperatingSystem.IsWindows()) { }
+        return devices;
+    }
     public async Task RunAsync(CancellationToken token)
     {
         var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -51,9 +76,17 @@ public sealed class XInputGamepad
     private Buttons ReadButtons()
     {
         var buttons = (Buttons)0;
-        for (uint index = 0; index < MaxControllers; index++)
-            if (GetState(index, out var state) == 0)
-                buttons |= state.Buttons;
+        var selected = SelectedControllerId;
+        if (selected == "auto")
+        {
+            for (uint index = 0; index < MaxControllers; index++)
+                if (GetState(index, out var state) == 0)
+                    buttons |= state.Buttons;
+        }
+        else if (selected.StartsWith("xinput:", StringComparison.Ordinal) && uint.TryParse(selected.AsSpan(7), out var index) && index < MaxControllers && GetState(index, out var state) == 0)
+        {
+            buttons |= state.Buttons;
+        }
         return buttons | ReadRawSonyButtons();
     }
 
@@ -68,7 +101,8 @@ public sealed class XInputGamepad
         {
             foreach (var controller in RawGameController.RawGameControllers)
             {
-                if (controller.HardwareVendorId != SonyVendorId) continue;
+                var selected = SelectedControllerId;
+                if (selected == "auto" ? controller.HardwareVendorId != SonyVendorId : selected != RawId(controller)) continue;
                 if (!_rawBuffers.TryGetValue(controller, out var data) || !data.Matches(controller))
                     _rawBuffers[controller] = data = new RawBuffers(controller);
 
@@ -86,6 +120,8 @@ public sealed class XInputGamepad
         }
         return mapped;
     }
+
+    private static string RawId(RawGameController controller) => "raw:" + controller.NonRoamableId;
 
     private static Buttons MapRawButton(GameControllerButtonLabel label) => label switch
     {
@@ -127,3 +163,5 @@ public sealed class XInputGamepad
 
     private static bool IsDirection(Buttons button) => button is Buttons.DPadUp or Buttons.DPadDown or Buttons.DPadLeft or Buttons.DPadRight;
 }
+
+public sealed record GamepadDeviceInfo(string Id, string Name, string Kind);

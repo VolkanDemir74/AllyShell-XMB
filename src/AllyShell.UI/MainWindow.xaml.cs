@@ -50,6 +50,8 @@ public partial class MainWindow : Window
     private bool _webFrontendReady;
     private bool _webFrontendInitialized;
     private bool _externalInputSuspended;
+    private XInputGamepad? _pad;
+    private string _selectedGamepadId = "auto";
 
     public MainWindow()
     {
@@ -101,11 +103,11 @@ public partial class MainWindow : Window
         _sound?.StartMusic();
         ShowMainHints();
         _session.StateChanged += state => Dispatcher.Invoke(() => OnSessionStateChanged(state));
-        var pad = new XInputGamepad();
-        pad.ButtonPressed += OnPad;
-        pad.ButtonReleased += OnPadReleased;
-        pad.ButtonRepeated += OnPadRepeat;
-        _ = pad.RunAsync(_padCts.Token);
+        _pad = new XInputGamepad { SelectedControllerId = _selectedGamepadId };
+        _pad.ButtonPressed += OnPad;
+        _pad.ButtonReleased += OnPadReleased;
+        _pad.ButtonRepeated += OnPadRepeat;
+        _ = _pad.RunAsync(_padCts.Token);
         var clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         clockTimer.Tick += (_, _) => Clock.Text = DateTime.Now.ToString("HH:mm");
         clockTimer.Start();
@@ -159,6 +161,20 @@ public partial class MainWindow : Window
         "LB" => "l1", "RB" => "r1", "LT" => "l2", "RT" => "r2",
         "Back" => "select", "Start" => "start", _ => null
     };
+
+    internal object GetGamepads()
+    {
+        var devices = _pad?.GetConnectedControllers() ?? new XInputGamepad().GetConnectedControllers();
+        if (_selectedGamepadId != "auto" && devices.All(x => x.Id != _selectedGamepadId))
+            devices = devices.Append(new GamepadDeviceInfo(_selectedGamepadId, "Previously selected controller (disconnected)", "Unavailable")).ToArray();
+        return new { selectedId = _selectedGamepadId, devices };
+    }
+
+    internal void SelectGamepad(string? id)
+    {
+        _selectedGamepadId = string.IsNullOrWhiteSpace(id) ? "auto" : id;
+        if (_pad is not null) _pad.SelectedControllerId = _selectedGamepadId;
+    }
 
     private async Task InitializeWebFrontendAsync()
     {

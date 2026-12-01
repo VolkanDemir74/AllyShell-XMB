@@ -27,7 +27,7 @@
      <DataTemplate>
       <Grid Width="160" Height="118" RenderTransformOrigin=".5,.5">
        <StackPanel HorizontalAlignment="Center">
-        <Grid Width="72" Height="72" HorizontalAlignment="Center"><Image Source="{Binding IconPath}" Stretch="Uniform" Visibility="{Binding HasIcon, Converter={StaticResource BoolToVisibility}}"/><TextBlock Text="{Binding Glyph}" FontFamily="Segoe MDL2 Assets" FontSize="58" Foreground="#CBD1DA" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{Binding ShowFallback, Converter={StaticResource BoolToVisibility}}"/></Grid>
+        <Grid Width="72" Height="72" HorizontalAlignment="Center"><Image Source="{Binding IconPath, TargetNullValue={x:Null}, FallbackValue={x:Null}}" Stretch="Uniform" Visibility="{Binding HasIcon, Converter={StaticResource BoolToVisibility}}"/><TextBlock Text="{Binding Glyph}" FontFamily="Segoe MDL2 Assets" FontSize="58" Foreground="#CBD1DA" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{Binding ShowFallback, Converter={StaticResource BoolToVisibility}}"/></Grid>
         <TextBlock Text="{Binding Title}" FontSize="17" Foreground="#CBD1DA" HorizontalAlignment="Center" Margin="0,7,0,0"/>
        </StackPanel>
       </Grid>
@@ -54,7 +54,7 @@
        <Grid.ColumnDefinitions><ColumnDefinition Width="230"/><ColumnDefinition Width="430"/></Grid.ColumnDefinitions>
        <Grid x:Name="ArtworkHost" Width="88" Height="88" HorizontalAlignment="Center" VerticalAlignment="Center">
         <Border Background="Transparent">
-         <Image Source="{Binding ImagePath}" Stretch="Uniform" SnapsToDevicePixels="True"/>
+         <Image Source="{Binding ImagePath, TargetNullValue={x:Null}, FallbackValue={x:Null}}" Stretch="Uniform" SnapsToDevicePixels="True"/>
         </Border>
         <TextBlock Text="{Binding Glyph}" FontFamily="Segoe MDL2 Assets" FontSize="58" Foreground="White"
                    HorizontalAlignment="Center" VerticalAlignment="Center"

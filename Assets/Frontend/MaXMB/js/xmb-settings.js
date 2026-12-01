@@ -211,6 +211,8 @@ export const SettingsMethods = {
     };
     drills["Appearance and Themes"] = drills["Theme Settings"];
     drills["Gamepad and Key Bindings"] = [
+      { kind: "action", act: "gamepad_select", title: "Controller Selection", icon: SI,
+        sub: "Choose which connected controller AllyShell reads." },
       { kind: "setting", ctl: "vkb", title: "On-Screen Keyboard", icon: SI },
       { kind: "action", act: "keybinds", title: "Change Keybinds", icon: SI },
     ];
@@ -914,6 +916,33 @@ export const SettingsMethods = {
       // the Close System key back on as the menu closes
       this._syncHotkeys();
     });
+  },
+  async _selectGamepad() {
+    this.audio.play("enter", 0.6);
+    try {
+      const result = await call("gamepads_list");
+      const devices = Array.isArray(result?.devices) ? result.devices : [];
+      if (!devices.length) { this._shotFeedback("No controllers detected.", "error"); return; }
+      const selectedId = result?.selectedId || this.settings?.input?.controllerId || "auto";
+      const rows = devices.map((device) => ({
+        id: device.id,
+        label: `${device.name}${device.id === selectedId ? " ✓" : ""}`,
+        sub: device.kind || "Controller",
+      }));
+      this.overlay = this.sideMenu;
+      this.sideMenu.open(rows, { title: "Controller Selection", sel: Math.max(0, devices.findIndex((x) => x.id === selectedId)) }, async (choice) => {
+        this.sideMenu.close(); this.overlay = null;
+        if (!choice) return;
+        try {
+          await call("gamepad_select", { id: choice.id });
+          this.settings.input ||= {};
+          this.settings.input.controllerId = choice.id;
+          await this._persistSettings();
+          const device = devices.find((x) => x.id === choice.id);
+          this._shotFeedback(`Controller selected: ${device?.name || choice.id}`);
+        } catch (e) { this._shotFeedback(`Controller selection failed: ${e}`, "error"); }
+      }, () => { this.sideMenu.close(); this.overlay = null; });
+    } catch (e) { this._shotFeedback(`Controller detection failed: ${e}`, "error"); }
   },
   // the screenshot key also works while LibreWolf has focus (read by the backend);
   // the Close System key is read by the backend too (it works even if the page is stuck)
