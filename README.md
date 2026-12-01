@@ -6,7 +6,7 @@ The project is primarily developed for handheld Windows PCs such as the ASUS ROG
 
 ## Highlights
 
-- Controller-first XMB navigation with keyboard support
+- Controller-first XMB navigation with keyboard support, including DualShock 4 through Steam Input's XInput compatibility layer
 - Steam discovery and persistent manually added games
 - Home Continue and Last Played ordering
 - SteamGridDB artwork search, automatic scraping and manual selection
