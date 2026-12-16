@@ -123,6 +123,8 @@ export async function call(cmd, args = {}) {
     finally { document.body.classList.remove("picking"); try { window.focus(); } catch (e) {} setTimeout(() => { Input.picking = Math.max(0, (Input.picking || 1) - 1); }, 250); }
   }
   if (IN_ALLYSHELL && new Set(["app_info", "log_write", "page_alive", "set_fullscreen", "quit_app", "get_settings", "save_settings",
+    "missing_games_list", "game_exe_relink", "missing_game_remove",
+    "youtube_open", "youtube_search",
     "list_users", "save_user", "set_active_user", "scan_library", "launch_game", "game_scrape", "game_art_steam", "scrape_job_start", "scrape_job_status", "scrape_job_cancel", "game_media_set", "game_art_search", "game_art_apply", "game_flag_set", "game_art_reset", "game_music_search", "game_music_resolve", "game_music_set", "game_music_remove", "music_scrape_start", "game_music_reset", "gamepads_list", "gamepad_select", "steamgriddb_test", "rawg_test", "menu_items_list", "menu_item_save", "menu_item_delete", "menu_item_launch", "system_action", "open_web_app", "show_touch_keyboard", "pick_file", "pick_folder", "content_writable"]).has(cmd)) {
     const timeout = ["game_music_search", "game_music_resolve"].includes(cmd) ? 90000 : undefined;
     return H.invoke(cmd, args, timeout).catch((e) => { logLine("warn", `${cmd} failed:`, e); throw e; });

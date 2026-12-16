@@ -47,4 +47,20 @@ public sealed class LibraryEntry
     public bool IsManualMusicAssignment { get; set; }
     public LaunchBehavior LaunchBehavior { get; set; } = LaunchBehavior.HideAndReturn;
     public ArtworkSet Artwork { get; set; } = new();
+
+    // Availability is checked on each scan. A missing drive must not change IsHidden.
+    public bool IsGameExecutableMissing()
+    {
+        if (Kind != ShortcutKind.Exe ||
+            !(string.Equals(Category, "game", StringComparison.OrdinalIgnoreCase) ||
+              string.Equals(Category, "games", StringComparison.OrdinalIgnoreCase))) return false;
+
+        var path = Target?.Trim().Trim('"');
+        if (string.IsNullOrWhiteSpace(path)) return true;
+        path = Environment.ExpandEnvironmentVariables(path);
+        if (!path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || path.Contains("://")) return false;
+        if (!Path.IsPathFullyQualified(path) && !string.IsNullOrWhiteSpace(WorkingDirectory))
+            path = Path.Combine(Environment.ExpandEnvironmentVariables(WorkingDirectory.Trim().Trim('"')), path);
+        return !File.Exists(path);
+    }
 }

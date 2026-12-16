@@ -97,6 +97,18 @@
   <gamepad:GamepadHintBar x:Name="HintBar" VerticalAlignment="Bottom" Margin="34,0,0,24"/>
   <Grid x:Name="WebFrontendHost" Panel.ZIndex="100" Background="#090B10">
    <wv2:WebView2 x:Name="XmbWebView" DefaultBackgroundColor="#090B10"/>
+   <DockPanel x:Name="YouTubeHost" Visibility="Collapsed" Background="#0F0F0F">
+    <Border x:Name="YouTubeBar" DockPanel.Dock="Bottom" Background="#14171D" Padding="14,8">
+     <DockPanel TextElement.Foreground="White" TextElement.FontSize="14">
+      <Button DockPanel.Dock="Right" Content="Start / Options   ·   Exit" Click="YouTubeExitClick" Background="#242932" Foreground="White" BorderThickness="0" Padding="14,6"/>
+      <Button DockPanel.Dock="Left" Content="Y / △   Search" Click="YouTubeSearchClick" Background="#242932" Foreground="White" BorderThickness="0" Padding="14,6"/>
+      <Viewbox StretchDirection="DownOnly" Height="28">
+       <TextBlock Margin="12,0" Text="D-pad   Move     A / ✕   Select or pause     B / ○   Back     X / □   Theater     ◀ ▶   Seek     RS / Touchpad   Mouse     LT / L2   Left click     RT / R2   Right click"/>
+      </Viewbox>
+     </DockPanel>
+    </Border>
+    <Grid x:Name="YouTubeSurface"/>
+   </DockPanel>
   </Grid>
  </Grid>
 </Window>

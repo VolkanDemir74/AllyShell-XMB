@@ -1,16 +1,20 @@
 using System.Runtime.InteropServices;
 using Windows.Gaming.Input;
 namespace AllyShell.Core.Platform;
-public sealed class XInputGamepad
+public sealed partial class XInputGamepad
 {
     private const uint MaxControllers = 4;
     private const ushort SonyVendorId = 0x054c;
     [DllImport("xinput1_4.dll", EntryPoint="XInputGetState")] private static extern uint GetState(uint index, out State state);
     [StructLayout(LayoutKind.Sequential)] private struct State { public uint Packet; public Buttons Buttons; public byte LT, RT; public short LX, LY, RX, RY; }
-    [Flags] private enum Buttons : ushort { DPadUp=1, DPadDown=2, DPadLeft=4, DPadRight=8, Start=16, Back=32, A=4096, B=8192, X=16384, Y=32768, LB=256, RB=512 }
+    [Flags] private enum Buttons : ushort { DPadUp=1, DPadDown=2, DPadLeft=4, DPadRight=8, Start=16, Back=32, A=4096, B=8192, X=16384, Y=32768, LB=256, RB=512, LT=1024, RT=2048 }
     public event Action<string>? ButtonPressed;
     public event Action<string>? ButtonReleased;
     public event Action<string>? ButtonRepeated;
+    public event Action<double, double>? RightStickMoved;
+    private (double X, double Y) _stick;
+    public event Action<string>? Diagnostic;
+    private bool _rawErrorReported;
     private Buttons _last;
     private string _selectedControllerId = "auto";
     private readonly Dictionary<Buttons, (long Started, long Next)> _repeat = [];
@@ -24,6 +28,7 @@ public sealed class XInputGamepad
     public IReadOnlyList<GamepadDeviceInfo> GetConnectedControllers()
     {
         var devices = new List<GamepadDeviceInfo> { new("auto", "Automatic (recommended)", "Auto") };
+        devices.AddRange(FindSonyDevices().Select(d => d.Info));
         for (uint index = 0; index < MaxControllers; index++)
             if (GetState(index, out _) == 0)
                 devices.Add(new($"xinput:{index}", $"XInput Controller {index + 1}", "XInput"));
@@ -31,20 +36,26 @@ public sealed class XInputGamepad
         {
             foreach (var controller in RawGameController.RawGameControllers)
             {
-                var name = string.IsNullOrWhiteSpace(controller.DisplayName) ? "Raw Game Controller" : controller.DisplayName;
-                var kind = controller.HardwareVendorId == SonyVendorId ? "PlayStation (Direct)" : "Windows Raw Input";
+                var model = controller.HardwareVendorId == SonyVendorId ? SonyModel(controller.HardwareProductId) : null;
+                var name = model is not null ? $"{model} (Windows)" :
+                    string.IsNullOrWhiteSpace(controller.DisplayName) ? "Raw Game Controller" : controller.DisplayName;
+                var kind = controller.HardwareVendorId == SonyVendorId ? "PlayStation (Windows)" : "Windows Raw Input";
                 devices.Add(new(RawId(controller), name, kind));
             }
         }
-        catch (Exception) when (OperatingSystem.IsWindows()) { }
+        catch (Exception ex) when (OperatingSystem.IsWindows()) { Diagnostic?.Invoke($"Enumeration failed: {ex.GetType().Name}"); }
         return devices;
     }
     public async Task RunAsync(CancellationToken token)
     {
         var clock = System.Diagnostics.Stopwatch.StartNew();
+        // An already held confirm button is not a new press, even if the
+        // initial library load finished after the intro.
+        _last = ReadButtons() & Buttons.A;
         while (!token.IsCancellationRequested)
         {
             var now = ReadButtons();
+            if (_stick != default) RightStickMoved?.Invoke(_stick.X, _stick.Y);
             foreach (var b in Enum.GetValues<Buttons>()) if (b != 0)
             {
                 if (now.HasFlag(b) && !_last.HasFlag(b))
@@ -75,48 +86,78 @@ public sealed class XInputGamepad
     // the virtual controller's slot while AllyShell is running.
     private Buttons ReadButtons()
     {
+        _stick = default;
         var buttons = (Buttons)0;
         var selected = SelectedControllerId;
         if (selected == "auto")
         {
             for (uint index = 0; index < MaxControllers; index++)
                 if (GetState(index, out var state) == 0)
-                    buttons |= state.Buttons;
+                    buttons |= ReadXInput(state);
         }
         else if (selected.StartsWith("xinput:", StringComparison.Ordinal) && uint.TryParse(selected.AsSpan(7), out var index) && index < MaxControllers && GetState(index, out var state) == 0)
         {
-            buttons |= state.Buttons;
+            buttons |= ReadXInput(state);
         }
-        return buttons | ReadRawSonyButtons();
+        if (selected.StartsWith("xinput:", StringComparison.Ordinal)) return buttons;
+        if (selected == "auto" || selected.StartsWith("sony:", StringComparison.Ordinal))
+            buttons |= ReadDirectSonyButtons(selected);
+        if (selected.StartsWith("sony:", StringComparison.Ordinal)) return buttons;
+        return buttons | ReadRawSonyButtons(selected);
+    }
+
+    private Buttons ReadXInput(State state)
+    {
+        var buttons = state.Buttons;
+        if (RightStickMoved is null) return buttons;
+        TrackStick(state.RX / 32768d, -state.RY / 32768d);
+        // Separate press and release thresholds keep a held trigger from clicking twice.
+        if (state.LT >= ((_last & Buttons.LT) != 0 ? 45 : 90)) buttons |= Buttons.LT;
+        if (state.RT >= ((_last & Buttons.RT) != 0 ? 45 : 90)) buttons |= Buttons.RT;
+        return buttons;
+    }
+
+    private void TrackStick(double x, double y)
+    {
+        // In automatic mode a physical pad and its virtual copy can both report movement.
+        var lengthSquared = x * x + y * y;
+        if (lengthSquared > 0.2 * 0.2 && lengthSquared > _stick.X * _stick.X + _stick.Y * _stick.Y)
+            _stick = (x, y);
     }
 
     // A DS4 connected over USB or Bluetooth can be visible to Steam while no
     // virtual XInput controller is exposed to AllyShell. Windows.Gaming.Input
-    // supplies the physical Sony controller in that case. Button labels keep
-    // this mapping independent from report-array positions and product IDs.
-    private Buttons ReadRawSonyButtons()
+    // may expose it too. Prefer one physical reader per model in automatic mode.
+    private Buttons ReadRawSonyButtons(string selected)
     {
         var mapped = (Buttons)0;
         try
         {
             foreach (var controller in RawGameController.RawGameControllers)
             {
-                var selected = SelectedControllerId;
                 if (selected == "auto" ? controller.HardwareVendorId != SonyVendorId : selected != RawId(controller)) continue;
+                if (selected == "auto" && HasDirectReader(controller.HardwareProductId)) continue;
                 if (!_rawBuffers.TryGetValue(controller, out var data) || !data.Matches(controller))
                     _rawBuffers[controller] = data = new RawBuffers(controller);
 
                 controller.GetCurrentReading(data.Buttons, data.Switches, data.Axes);
+                if (RightStickMoved is not null && data.Sony && data.Axes.Length >= 6)
+                    TrackStick(2 * data.Axes[2] - 1, 2 * data.Axes[5] - 1);
                 for (var index = 0; index < data.Buttons.Length; index++)
-                    if (data.Buttons[index]) mapped |= MapRawButton(controller.GetButtonLabel(index));
+                    if (data.Buttons[index]) mapped |= data.Sony && index < SonyLayout.Length ? SonyLayout[index] : MapRawButton(controller.GetButtonLabel(index));
                 foreach (var position in data.Switches)
                     mapped |= MapRawSwitch(position);
+                if (data.Sony && data.Axes.Length >= 2 && (mapped & Directions) == 0)
+                    mapped |= SonyStick(data.Axes[0], data.Axes[1]);
             }
+            _rawErrorReported = false;
         }
-        catch (Exception) when (OperatingSystem.IsWindows())
+        catch (Exception ex) when (OperatingSystem.IsWindows())
         {
             // Keep XInput available if the WinRT controller service is absent
             // or temporarily unavailable while a device reconnects.
+            if (!_rawErrorReported) Diagnostic?.Invoke($"Windows reading failed: {ex.GetType().Name}");
+            _rawErrorReported = true;
         }
         return mapped;
     }
@@ -155,6 +196,7 @@ public sealed class XInputGamepad
 
     private sealed class RawBuffers(RawGameController controller)
     {
+        public bool Sony { get; } = controller.HardwareVendorId == SonyVendorId && SonyModel(controller.HardwareProductId) is not null;
         public bool[] Buttons { get; } = new bool[controller.ButtonCount];
         public GameControllerSwitchPosition[] Switches { get; } = new GameControllerSwitchPosition[controller.SwitchCount];
         public double[] Axes { get; } = new double[controller.AxisCount];

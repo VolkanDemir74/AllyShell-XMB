@@ -90,12 +90,12 @@ export const GameMethods = {
   async _refreshGameColumn() {
     const request = (this._gameRefreshSequence || 0) + 1; this._gameRefreshSequence = request;
     const col = this.columns ? this.columns.find((c) => c.id === "game") : null;
-    if (!col) return;
     const games = await call("scan_library");
     if (request !== this._gameRefreshSequence) return;
     // (kept as the list read last: menus drawn again after a theme change use
     // it, and must show the games as they are now, not as they were at start)
     this._lastGames = games;
+    if (!col) return; // Home still needs fresh games when the Game category is hidden.
     const items = this._gameItems(games);
     // (a folder's games and their order count too: a game deleted inside a folder, or Sort By
     // chosen there, changes only what's in it)
@@ -129,9 +129,26 @@ export const GameMethods = {
     if (col.sel != null && col.sel >= col.items.length) col.sel = Math.max(0, col.items.length - 1);
   },
   async _refreshHomeColumn() {
-    const i=this.columns?.findIndex((c)=>c.id==="home")??-1; if(i<0)return;
-    const col=await this._buildColumn("home",this._lastGames||[]); this.columns[i]=col;
-    if(this.selCat===i&&this.levels.length===1&&!this.overlay){this.levels[0].items=col.items;this.levels[0].sel=Math.min(this.levels[0].sel,Math.max(0,col.items.length-1));this._render();this._onSelect();}
+    const home = this.columns?.find((c) => c.id === "home");
+    if (!home) return;
+    const updated = await this._buildColumn("home", this._lastGames || []);
+    home.items = [...updated.items, ...home.items.filter((x) => x.customItem)];
+    if (this.columns[this.selCat] !== home || this.overlay) return;
+    const [top, inner] = this.levels;
+    const open = top.items[top.sel];
+    top.items = home.items;
+    top.sel = Math.min(top.sel, home.items.length - 1);
+    if (inner && open?.children) {
+      // Continue or an empty Favorites folder may have disappeared above us.
+      const index = home.items.findIndex((x) => x.children && x.title === open.title);
+      if (index < 0) this.levels.length = 1;
+      else {
+        top.sel = index;
+        inner.items = home.items[index].children;
+        inner.sel = Math.min(inner.sel, inner.items.length - 1);
+      }
+    }
+    this._render(); this._onSelect();
   },
 
   // ---- Game Settings > Game Information: every game's game.json ------------
@@ -754,7 +771,8 @@ Are you sure you want to continue?`,
     const done = () => { this.overlay = null; if (el) el.classList.remove("gm-open", "gm-band"); };
     this.gameMenu.open({ withBg, fmt: game.console || "PS3", lower: [
       { id:"start", label:"Start" }, { id:"info", label:"Information" }, { id:"artwork", label:"Artwork Management" }, { id:"musicmgmt", label:"Music Management" }, { id:"resetart", label:"Reset Artwork" },
-      { id:"favorite", label:"Add to Favorites" }, { id:"pin", label:"Pin to Home" }, { id:"search", label:"Internet Search" }, { id:"delete", label:"Remove" },
+      { id:"favorite", label:"Add to Favorites" }, { id:"pin", label:"Pin to Home" }, { id:"search", label:"Internet Search" },
+      { id:"hide", label:"Hide" }, { id:"delete", label:"Remove" },
     ], subs: {
       sort: { options: [{ id:"recent", label:"Last Played" }, { id:"name_az", label:"Name A-Z" }, { id:"name_za", label:"Name Z-A" },
         { id:"created_desc", label:"Recently Added" }, { id:"most_played", label:"Most Played" }, { id:"manual", label:"Manual Order" }, { id:"format", label:"Format" }], current: this._gameSortId() },
@@ -774,9 +792,21 @@ Are you sure you want to continue?`,
       if (id === "resetart") { this.gameMenu.close(); done(); this._resetArtwork("all", game.folder); return; }
       if (id === "favorite" || id === "pin") { this.gameMenu.close(); done(); call("game_flag_set", { folder:game.folder, flag:id }).then(() => this._refreshGameColumn()); return; }
       if (id === "search") { this.gameMenu.close(); done(); this._browserSearchFor(game.title); return; }
+      if (id === "hide") { this.gameMenu.close(); done(); return this._setGameHidden(game.libraryId, true); }
       if (id === "delete") { this.gameMenu.close(); done(); this._gameDelete(game); return; }
       this.audio.play("error", 0.4);          // not available in this system
     }, done);
+  },
+  async _setGameHidden(libraryId, hidden) {
+    try {
+      const result = await call("game_flag_set", { libraryId, flag: "hidden", hidden });
+      if (result?.isHidden !== hidden) throw new Error("Game visibility was not saved.");
+      await this._refreshGameColumn();
+      await this._refreshHomeColumn();
+      this._shotFeedback(hidden ? "Game hidden. Restore it in Menu Management > Hidden Items." : "Game shown.");
+    } catch (e) {
+      this._shotFeedback(String(e), "error");
+    }
   },
   _artworkManagement(game) {
     const slots = [

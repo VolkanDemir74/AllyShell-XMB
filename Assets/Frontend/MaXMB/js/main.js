@@ -143,8 +143,11 @@ const appIconsReady = (async () => {
 
 // ------------------------------------------------------------------- input
 // (nothing reaches the menu while it waits behind the black screen / the intro)
+function startingUp() {
+  return document.body.classList.contains("booting") || document.body.classList.contains("intro-hold");
+}
 function dispatch(a) {
-  if (Input.picking || document.body.classList.contains("intro-hold") || document.body.classList.contains("hud-off")) return;
+  if (Input.picking || startingUp() || document.body.classList.contains("hud-off")) return;
   xmb.onInput(a);
   syncGlows();
 }
@@ -225,8 +228,9 @@ const HOLD_KEYS = ["l2", "r2", "enter", "up", "down", "left", "right"];
 const kbHeld = Object.fromEntries(HOLD_KEYS.map((k) => [k, false]));
 const holdOf = (code) => { const a = Keybinds.actionFor(code); return HOLD_KEYS.includes(a) ? a : null; };
 const syncKbHeld = () => { for (const k of HOLD_KEYS) if (!_hadPad) Input.held[k] = kbHeld[k]; };
-window.addEventListener("keyup", (e) => { _keysDown.delete(e.code); if (e.code === kbRep.code) kbRepStop(); const k = holdOf(e.code); if (k) { kbHeld[k] = false; syncKbHeld(); } });
-window.addEventListener("blur", () => { _keysDown.clear(); kbRepStop(); for (const k of HOLD_KEYS) kbHeld[k] = false; syncKbHeld(); });
+const bootKeys = new Set();
+window.addEventListener("keyup", (e) => { bootKeys.delete(e.code); _keysDown.delete(e.code); if (e.code === kbRep.code) kbRepStop(); const k = holdOf(e.code); if (k) { kbHeld[k] = false; syncKbHeld(); } });
+window.addEventListener("blur", () => { bootKeys.clear(); _keysDown.clear(); kbRepStop(); for (const k of HOLD_KEYS) kbHeld[k] = false; syncKbHeld(); });
 // Keys down now (pressed, not let go yet). Another keydown of one of them is a
 // repeat of the held key, even when it isn't marked as one: some keyboards
 // (or their drivers / helper programs) send a held key's repeats as new presses,
@@ -308,6 +312,13 @@ window.addEventListener("focus", () => { _focusedAt = performance.now(); });
 window.addEventListener("keydown", (e) => {
   audio.unlock();
   Input.lastKind = "keyboard";
+  if (startingUp() || bootKeys.has(e.code) || (e.repeat && !_keysDown.has(e.code) && Keybinds.actionFor(e.code) === "enter")) {
+    // Allow the intro listener to see a new key, never a held boot key.
+    if (e.repeat || bootKeys.has(e.code)) e.stopImmediatePropagation();
+    bootKeys.add(e.code);
+    e.preventDefault();
+    return;
+  }
   // (a key held down repeating, not pressed again (marked as a repeat or not,
   // see _keysDown): lists speed up only then, see holdAccel)
   const rep = e.repeat || _keysDown.has(e.code);
@@ -451,6 +462,19 @@ listen("external-state", (p) => {
   else { xmb.restoreGameMode(); audio.leaveGame(); xmb.setLowPower(0); }
 });
 
+listen("youtube-closed", (p) => xmb._leaveYouTube(p?.error));
+listen("youtube-search", () => {
+  const keyboard = new OnScreenKeyboard(audio);
+  xmb.setLowPower(0);
+  xmb.overlay = keyboard;
+  const finish = (query = "") => {
+    xmb.overlay = null;
+    xmb.setLowPower(2);
+    call("youtube_search", { query: query.trim() }).catch((e) => xmb._leaveYouTube(String(e)));
+  };
+  keyboard.open(null, { title: "Search YouTube", maxLen: 160 }, finish, () => finish());
+});
+
 listen("xmb-pad", async (p) => {
   if (!p) return;
   if (p.native) { xmb.nativePad = true; return; }
@@ -459,7 +483,13 @@ listen("xmb-pad", async (p) => {
   if (p.released) { _inputBarrier.delete(p.released); return; }
   // the right stick, read natively while the browser is up: the on-screen keyboard moves
   if (p.rs) { if (xmb.browserActive && OnScreenKeyboard.active) OnScreenKeyboard.active.onRightStick(p.rs[0], p.rs[1]); return; }
-  if (!p.a) return;
+  if (!p.a || _inputBarrier.has(p.a)) return;
+  // Consume input before awaiting audio. The menu could be visible by the
+  // time unlock resolves, even though this press came from the black screen.
+  if (startingUp() && (!window.__introSkip || p.rep)) {
+    _inputBarrier.add(p.a);
+    return;
+  }
   if (window.__introSkip) {
     _inputBarrier.add(p.a);
     Input.lastKind = "controller";
@@ -467,7 +497,6 @@ listen("xmb-pad", async (p) => {
     logLine("info", `Input consumed: intro skip (${p.a}); waiting for release`);
     return;
   }
-  if (_inputBarrier.has(p.a)) return;
   if (p.rep && !["left", "right", "up", "down"].includes(p.a) && !OnScreenKeyboard.active) return;
   // (kb: a keyboard key bound to that button, read while the browser had focus)
   Input.lastKind = p.kb ? "keyboard" : "controller";

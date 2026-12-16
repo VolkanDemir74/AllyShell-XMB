@@ -49,6 +49,7 @@ public partial class MainWindow : Window
     private WebViewBridge? _webBridge;
     private bool _webFrontendReady;
     private bool _webFrontendInitialized;
+    private bool _legacyInputEnabled;
     private bool _externalInputSuspended;
     private XInputGamepad? _pad;
     private string _selectedGamepadId = "auto";
@@ -104,6 +105,7 @@ public partial class MainWindow : Window
         ShowMainHints();
         _session.StateChanged += state => Dispatcher.Invoke(() => OnSessionStateChanged(state));
         _pad = new XInputGamepad { SelectedControllerId = _selectedGamepadId };
+        _pad.Diagnostic += message => _webBridge?.LogGamepad(message);
         _pad.ButtonPressed += OnPad;
         _pad.ButtonReleased += OnPadReleased;
         _pad.ButtonRepeated += OnPadRepeat;
@@ -112,18 +114,22 @@ public partial class MainWindow : Window
         clockTimer.Tick += (_, _) => Clock.Text = DateTime.Now.ToString("HH:mm");
         clockTimer.Start();
         Clock.Text = DateTime.Now.ToString("HH:mm");
-        Focus();
+        if (_legacyInputEnabled) Focus();
+        else if (_webFrontendReady) XmbWebView.Focus();
     }
 
     private void OnPad(string button) => Dispatcher.Invoke(() =>
     {
         if (_externalInputSuspended) return;
+        if (RouteYouTubePad(button)) return;
         if (_webFrontendReady && _webBridge is not null)
         {
             var action = MapPadButton(button);
             if (action is not null) _ = _webBridge.EmitAsync("xmb-pad", new { a = action });
             return;
         }
+        // A pending WebView navigation must never activate the hidden WPF selection.
+        if (!_legacyInputEnabled) return;
         if (_launching) { if(button=="B") CancelLaunch(); return; }
         if (_selectorOpen) { HandleSelectorInput(button); return; }
         if (_optionsOpen) { HandleContextInput(button); return; }
@@ -142,6 +148,7 @@ public partial class MainWindow : Window
 
     private void OnPadReleased(string button) => Dispatcher.Invoke(() =>
     {
+        if (YouTubeHost.IsVisible) return;
         var action = MapPadButton(button);
         if (!_externalInputSuspended && _webFrontendReady && _webBridge is not null && action is not null)
             _ = _webBridge.EmitAsync("xmb-pad", new { released = action });
@@ -150,6 +157,7 @@ public partial class MainWindow : Window
     private void OnPadRepeat(string button) => Dispatcher.Invoke(() =>
     {
         if (_externalInputSuspended || !_webFrontendReady || _webBridge is null) return;
+        if (RouteYouTubePad(button)) return;
         var action = MapPadButton(button);
         if (action is "left" or "right" or "up" or "down") _ = _webBridge.EmitAsync("xmb-pad", new { a = action, rep = true });
     });
@@ -258,6 +266,7 @@ public partial class MainWindow : Window
                 }
                 finally { deferral.Complete(); }
             };
+            XmbWebView.NavigationStarting += (_, _) => _webFrontendReady = false;
             XmbWebView.NavigationCompleted += (_, args) =>
             {
                 if (!args.IsSuccess)
@@ -266,6 +275,7 @@ public partial class MainWindow : Window
                     return;
                 }
                 _webFrontendReady = true;
+                XmbWebView.Focus();
                 _ = _webBridge.EmitAsync("xmb-pad", new { native = true });
             };
             XmbWebView.Source = new Uri("https://allyshell.local/index.html?v=home-sort-fix-v6");
@@ -275,11 +285,13 @@ public partial class MainWindow : Window
             Debug.WriteLine(ex);
             WebFrontendHost.Visibility = Visibility.Collapsed;
             _webFrontendReady = false;
+            _legacyInputEnabled = true;
         }
     }
 
     private void OnKeyDown(object sender, KeyEventArgs e)
     {
+        if (!_legacyInputEnabled || _externalInputSuspended) return;
         if (_launching) { if(e.Key==Key.Escape) CancelLaunch(); return; }
         if (_selectorOpen) { HandleSelectorInput(e.Key switch{Key.Up=>"DPadUp",Key.Down=>"DPadDown",Key.Enter=>"A",Key.Escape=>"B",_=>""});return; }
         if (_optionsOpen) { HandleContextInput(e.Key switch { Key.Up=>"DPadUp",Key.Down=>"DPadDown",Key.Enter=>"A",Key.Escape=>"B",Key.Back=>"Back",_=>"" }); return; }
@@ -450,7 +462,24 @@ public partial class MainWindow : Window
     private static BitmapImage? LoadBitmap(string? path){if(string.IsNullOrWhiteSpace(path)||!File.Exists(path))return null;var b=new BitmapImage();b.BeginInit();b.CacheOption=BitmapCacheOption.OnLoad;b.UriSource=new Uri(path);b.EndInit();b.Freeze();return b;}
     private void ApplyTheme(AllyTheme theme){try{Background=(Brush)new BrushConverter().ConvertFromString(theme.Background)!;}catch{Background=Brushes.Black;}if(_backgroundSettings.UseThemeColor){_backgroundSettings.ThemeColor=theme.Background;_backgroundSettings.WaveColor=theme.ActiveIcon;RefreshBackgroundSurface();}}
     private async Task AddApplicationAsync(bool game){var dialog=new OpenFileDialog{Filter="Uygulamalar ve kısayollar|*.exe;*.lnk|Tüm dosyalar|*.*"};if(dialog.ShowDialog(this)!=true)return;var entries=await _libraryRepository.LoadAsync();if(entries.Any(x=>string.Equals(Path.GetFullPath(x.Target),Path.GetFullPath(dialog.FileName),StringComparison.OrdinalIgnoreCase))){MessageBox.Show(this,"Bu hedef zaten eklenmiş.","AllyShell");return;}var entry=new LibraryEntry{Name=Path.GetFileNameWithoutExtension(dialog.FileName),Category=game?"Games":"Applications",Kind=dialog.FileName.EndsWith(".lnk",StringComparison.OrdinalIgnoreCase)?ShortcutKind.Lnk:ShortcutKind.Exe,Target=dialog.FileName,WorkingDirectory=Path.GetDirectoryName(dialog.FileName),LaunchBehavior=game?LaunchBehavior.HideAndReturn:LaunchBehavior.KeepOpen};entries.Add(entry);await _libraryRepository.SaveAsync(entries);var target=game?_categories[2]:_categories[3];target.Items.Add(new XmbDisplayItem{Id=entry.Id,Title=entry.Name,Subtitle=game?"Manuel oyun":"Uygulama",Glyph=game?"\uE7FC":"\uE71D",IsGame=game,IsApplication=!game,Action=entry.Target,InstallDirectory=entry.WorkingDirectory});MessageBox.Show(this,"Öğe AllyShell kütüphanesine eklendi.","AllyShell");}
-    private async Task MergePersistedLibraryAsync(){var entries=await _libraryRepository.LoadAsync();foreach(var entry in entries.Where(x=>!x.IsHidden)){var existing=_categories.SelectMany(x=>x.Items).FirstOrDefault(x=>x.Id==entry.Id);if(existing is not null){if(!string.IsNullOrWhiteSpace(entry.Artwork.Cover.Path))existing.ImagePath=entry.Artwork.Cover.Path;if(!string.IsNullOrWhiteSpace(entry.Artwork.Hero.Path))existing.BackgroundPath=entry.Artwork.Hero.Path;continue;}var target=entry.Category.Equals("Games",StringComparison.OrdinalIgnoreCase)?_categories[2]:_categories[3];target.Items.Add(new XmbDisplayItem{Id=entry.Id,Title=entry.Name,Subtitle=entry.Category.Equals("Games",StringComparison.OrdinalIgnoreCase)?"Manuel oyun":"Uygulama",Glyph=entry.Category.Equals("Games",StringComparison.OrdinalIgnoreCase)?"\uE7FC":"\uE71D",IsGame=entry.Category.Equals("Games",StringComparison.OrdinalIgnoreCase),IsApplication=!entry.Category.Equals("Games",StringComparison.OrdinalIgnoreCase),Action=entry.Target,InstallDirectory=entry.WorkingDirectory,ImagePath=entry.Artwork.Cover.Path??entry.Artwork.Icon.Path,BackgroundPath=entry.Artwork.Hero.Path});}}
+    private async Task MergePersistedLibraryAsync()
+    {
+        var entries = await _libraryRepository.LoadAsync();
+        foreach (var entry in entries.Where(x => !x.IsHidden && !x.IsGameExecutableMissing()))
+        {
+            var steamId = SteamGameDiscovery.LinkedAppId(entry);
+            var existing = _categories.SelectMany(x => x.Items).FirstOrDefault(x => x.Id == (steamId is null ? entry.Id : "steam-" + steamId));
+            if (steamId is not null && existing is null) continue;
+            if (existing is not null)
+            {
+                if (!string.IsNullOrWhiteSpace(entry.Artwork.Cover.Path)) existing.ImagePath = entry.Artwork.Cover.Path;
+                if (!string.IsNullOrWhiteSpace(entry.Artwork.Hero.Path)) existing.BackgroundPath = entry.Artwork.Hero.Path;
+                continue;
+            }
+            var target=entry.Category.Equals("Games",StringComparison.OrdinalIgnoreCase)?_categories[2]:_categories[3];
+            target.Items.Add(new XmbDisplayItem{Id=entry.Id,Title=entry.Name,Subtitle=entry.Category.Equals("Games",StringComparison.OrdinalIgnoreCase)?"Manuel oyun":"Uygulama",Glyph=entry.Category.Equals("Games",StringComparison.OrdinalIgnoreCase)?"\uE7FC":"\uE71D",IsGame=entry.Category.Equals("Games",StringComparison.OrdinalIgnoreCase),IsApplication=!entry.Category.Equals("Games",StringComparison.OrdinalIgnoreCase),Action=entry.Target,InstallDirectory=entry.WorkingDirectory,ImagePath=entry.Artwork.Cover.Path??entry.Artwork.Icon.Path,BackgroundPath=entry.Artwork.Hero.Path});
+        }
+    }
     private void EnterSettingsMenu(List<XmbDisplayItem> next){var current=_categories[0].Items;_settingsHistory.Push((current.ToList(),_selectedItems[0]));current.Clear();current.AddRange(next);_selectedItems[0]=0;UpdateSelection(true);}
     private static List<XmbDisplayItem> CreateBackgroundMenu()=>[new(){Title="Arka plan efekti",Subtitle="Arka Plan",ImagePath=SystemIcon("menu_video.png"),Glyph="\uE91B",SettingKey="bg-effect"},new(){Title="Özel görsel seç",Subtitle="Arka Plan",ImagePath=SystemIcon("image.png"),Glyph="\uEB9F",SettingKey="bg-custom-image"},new(){Title="Dalga rengi",Subtitle="Arka Plan",ImagePath=SystemIcon("menu_ui.png"),Glyph="\uE790",SettingKey="bg-color"},new(){Title="Dalga sayısı",Subtitle="Arka Plan",Glyph="\uE9D9",SettingKey="bg-count"},new(){Title="Yüzey genişliği",Subtitle="Arka Plan",Glyph="\uE8A9",SettingKey="bg-thickness"},new(){Title="Dalga şeffaflığı",Subtitle="Arka Plan",Glyph="\uE793",SettingKey="bg-opacity"},new(){Title="Animasyon hızı",Subtitle="Arka Plan",Glyph="\uE823",SettingKey="bg-speed"},new(){Title="Dalga yüksekliği",Subtitle="Arka Plan",Glyph="\uE74A",SettingKey="bg-height"},new(){Title="Yüzey parlaklığı",Subtitle="Arka Plan",Glyph="\uE706",SettingKey="bg-brightness"},new(){Title="Kenar yumuşaklığı",Subtitle="Arka Plan",Glyph="\uE793",SettingKey="bg-edge"},new(){Title="Perspektif derinliği",Subtitle="Arka Plan",Glyph="\uE7F8",SettingKey="bg-depth"},new(){Title="Parçacıkları göster",Subtitle="Arka Plan",Glyph="\uE7C5",SettingKey="bg-particles"},new(){Title="Parçacık yoğunluğu",Subtitle="Arka Plan",Glyph="\uECA5",SettingKey="bg-density"},new(){Title="Parçacık parlaklığı",Subtitle="Arka Plan",Glyph="\uE706",SettingKey="bg-particle-brightness"},new(){Title="Tema rengini otomatik kullan",Subtitle="Arka Plan",Glyph="\uE790",SettingKey="bg-auto-theme"},new(){Title="Dinamik oyun arka planları",Subtitle="Arka Plan",Glyph="\uE91B",SettingKey="bg-dynamic"},new(){Title="FPS limiti",Subtitle="Arka Plan",Glyph="\uE7C1",SettingKey="bg-fps"},new(){Title="Varsayılanlara dön",Subtitle="Arka Plan",ImagePath=SystemIcon("undo.png"),Glyph="\uE777",SettingKey="bg-reset"}];
     private void OpenThemeSelector(){var original=_committedTheme;OpenSelector("Renk",ThemeService.BuiltIns.Select(t=>new SelectorOption(t.Name,t.Background,t)).ToList(),o=>ApplyTheme((AllyTheme)o.Value),async o=>{_committedTheme=(AllyTheme)o.Value;ApplyTheme(_committedTheme);await ThemeService.SaveAsync(_committedTheme);await BackgroundSettingsStore.SaveAsync(_backgroundSettings);},()=>ApplyTheme(original));}
@@ -484,6 +513,7 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        CloseYouTube(notify: false);
         _backgroundCts?.Cancel();
         _padCts.Cancel();
         _sound?.Dispose();

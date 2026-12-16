@@ -142,6 +142,8 @@ export const SettingsMethods = {
           childrenFn: this._gameRecognitionItems },
         { kind:"action", act:"menu_item_add", title:"Add Game Manually", icon:SI,
           sub:"Add a game with the same persistent menu item editor." },
+        { kind: "action", act: "missing_games", title: "Missing Games", icon: SI,
+          sub: "Choose a new EXE or remove a missing game from AllyShell." },
         { kind: "action", act: "art_steam", title: "Start Game Art Scraping", icon: SI },
         { kind:"action", act:"music_scrape_start", title:"Start Game Music Scraping", icon:SI },
         { kind:"drill", title:"Reset Game Music", icon:SI, children:[{kind:"action",act:"music_reset::automatic",title:"Reset Automatically Found Music",icon:SI},{kind:"action",act:"music_reset::all",title:"Reset All Game Music",icon:SI}] },
@@ -212,7 +214,7 @@ export const SettingsMethods = {
     drills["Appearance and Themes"] = drills["Theme Settings"];
     drills["Gamepad and Key Bindings"] = [
       { kind: "action", act: "gamepad_select", title: "Controller Selection", icon: SI,
-        sub: "Choose which connected controller AllyShell reads." },
+        sub: "Choose a controller. For DualShock 4 or DualSense, choose Direct to use it without Steam Input." },
       { kind: "setting", ctl: "vkb", title: "On-Screen Keyboard", icon: SI },
       { kind: "action", act: "keybinds", title: "Change Keybinds", icon: SI },
     ];
@@ -302,6 +304,59 @@ export const SettingsMethods = {
   async _menuEditTarget(){const d=this._menuDraft;try{let p="";if(d.itemType==='LocalFolder')p=await call('pick_folder',{title:'Choose Folder'});else if(['Exe','Lnk','NonSteamGame','LocalFile'].includes(d.itemType))p=await call('pick_file',{title:'Choose Target'});else return this._menuEditText('target');if(p){d.target=p;if(!d.name)d.name=p.split(/[\\/]/).pop().replace(/\.[^.]+$/,'');if(!d.workingDirectory&&/[\\/]/.test(p))d.workingDirectory=p.replace(/[\\/][^\\/]+$/,'');this._menuEditorRefresh();}}catch(e){this._shotFeedback(String(e),'error');}},
   async _menuEditorSave(){const d=this._menuDraft;try{await call('menu_item_save',{item:d});this._menuDraft=null;this.audio.play('enter',.5);while(this.levels.length>1)this.levels.pop();await this._menuItemsReload();}catch(e){this.audio.play('error',.5);this._shotFeedback(String(e),'error');}},
 
+  async _openMissingGames(item) {
+    const level = this._level();
+    try {
+      const games = await call("missing_games_list");
+      if (level !== this._level() || level.items[level.sel] !== item) return;
+      if (!games.length) { this._shotFeedback("No missing games."); return; }
+      const children = games.map((game) => ({
+        kind: "action", act: "missing_game_options", missingGame: game, icon: item.icon,
+        title: game.name + (game.isHidden ? " (Hidden)" : ""),
+        sub: game.target || "No path set",
+      }));
+      this._drill({ title: item.title, icon: item.icon, children });
+    } catch (e) { this._shotFeedback(String(e), "error"); }
+  },
+
+  _missingGameOptions(game) {
+    const close = () => { this.sideMenu.close(); this.overlay = null; };
+    this.overlay = this.sideMenu;
+    this.sideMenu.open([{ id: "relink", label: "Select EXE" }, { id: "remove", label: "Remove" }],
+      { title: game.name }, (choice) => {
+        close();
+        if (choice?.id === "relink") return this._updateMissingGame(game, false);
+        if (choice?.id !== "remove") return;
+        const cancel = () => { this.confirm.close(); this.overlay = null; };
+        this.overlay = this.confirm;
+        this.confirm.open(`Remove “${game.name}” from AllyShell? Files on disk will be kept.`,
+          [{ id: "cancel", label: "Cancel" }, { id: "remove", label: "Remove" }],
+          (answer) => { cancel(); if (answer?.id === "remove") return this._updateMissingGame(game, true); }, cancel);
+      }, close);
+  },
+
+  async _updateMissingGame(game, remove) {
+    const level = this._level();
+    try {
+      const args = { id: game.id, previousTarget: game.target };
+      if (!remove) {
+        args.target = await call("pick_file", { title: `Select EXE for ${game.name}`, exts: ["exe"] });
+        if (!args.target) return;
+      }
+      const result = await call(remove ? "missing_game_remove" : "game_exe_relink", args);
+      if (!result?.ok) throw new Error("The library could not be updated.");
+      if (level === this._level()) {
+        const remaining = level.items.filter((row) => row.missingGame.id !== game.id);
+        if (remaining.length) this._rebuildLevel(() => remaining);
+        else this._back();
+      }
+      await this._refreshGameColumn();
+      await this._refreshHomeColumn();
+      this._shotFeedback(remove ? `${game.name} removed from AllyShell.` :
+        result.isHidden ? "EXE updated. Game remains hidden." : `${game.name} restored.`);
+    } catch (e) { this._shotFeedback(String(e), "error"); }
+  },
+
   async _menuItemsManager(hiddenOnly = false) {
     let items = []; try { items = await call("menu_items_list") || []; } catch (e) {}
     if (hiddenOnly) items = items.filter((x) => x.isHidden);
@@ -313,7 +368,11 @@ export const SettingsMethods = {
       this.sideMenu.open([{ id:"edit", label:"Edit" }, { id:"toggle", label:item.isHidden ? "Show" : "Hide" }, { id:"delete", label:"Remove Shortcut" }], { title:item.name }, async (a) => {
         this.sideMenu.close(); this.overlay = null;
         if (a?.id === "edit") return this._menuItemEditor(item);
-        if (a?.id === "toggle") { await call("menu_item_save", { item:{ ...item, isHidden:!item.isHidden } }); return this._menuItemsReload(); }
+        if (a?.id === "toggle") {
+          if (/^games?$/i.test(item.category)) return this._setGameHidden(item.id, !item.isHidden);
+          await call("menu_item_save", { item:{ ...item, isHidden:!item.isHidden } });
+          return this._menuItemsReload();
+        }
         if (a?.id === "delete") { await call("menu_item_delete", { id:item.id }); return this._menuItemsReload(); }
       }, () => { this.sideMenu.close(); this.overlay = null; });
     }, () => { this.sideMenu.close(); this.overlay = null; });
@@ -933,6 +992,7 @@ export const SettingsMethods = {
       this.sideMenu.open(rows, { title: "Controller Selection", sel: Math.max(0, devices.findIndex((x) => x.id === selectedId)) }, async (choice) => {
         this.sideMenu.close(); this.overlay = null;
         if (!choice) return;
+        if (choice.sub === "Unavailable") { this._shotFeedback("Controller disconnected. Reconnect it or choose Automatic.", "error"); return; }
         try {
           await call("gamepad_select", { id: choice.id });
           this.settings.input ||= {};

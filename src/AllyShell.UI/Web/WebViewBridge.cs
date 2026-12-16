@@ -140,6 +140,12 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
                 return null;
             case "scan_library":
                 return await ScanLibraryAsync();
+            case "missing_games_list":
+                return (await _library.LoadAsync()).Where(IsMissingManualGame)
+                    .OrderBy(x => x.Name).Select(x => new { x.Id, x.Name, x.Target, x.IsHidden }).ToArray();
+            case "game_exe_relink":
+            case "missing_game_remove":
+                return await UpdateMissingGameAsync(args, remove: command == "missing_game_remove");
             case "menu_items_list":
                 return await ListMenuItemsAsync();
             case "menu_item_save":
@@ -192,6 +198,12 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
                 return null;
             case "open_web_app":
                 return OpenWebApp(args);
+            case "youtube_open":
+                ((MainWindow)window).OpenYouTube();
+                return null;
+            case "youtube_search":
+                ((MainWindow)window).FinishYouTubeSearch(args["query"]?.GetValue<string>());
+                return null;
             case "show_touch_keyboard":
                 return ShowTouchKeyboard();
             case "pick_file":
@@ -403,10 +415,10 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         var saved = entries.Where(x => !string.IsNullOrWhiteSpace(x.Id)).GroupBy(x => x.Id, StringComparer.OrdinalIgnoreCase).ToDictionary(x => x.Key, x => x.Last(), StringComparer.OrdinalIgnoreCase);
         var steamGames = SteamGameDiscovery.Discover().ToArray();
         var steamIds = steamGames.Select(x => x.AppId).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var discovered = steamGames.Select(game =>
+        var discovered = steamGames.Where(game => !saved.TryGetValue(game.AppId, out var stored) || !stored.IsHidden).Select(game =>
     { saved.TryGetValue(game.AppId, out var entry); playtime.TryGetValue(game.AppId, out var played); var suppress = entry?.SuppressAutomaticArtwork == true; return new
     {
-        id = "steam-" + game.AppId,
+        id = "steam-" + game.AppId, libraryId = game.AppId,
         folder = game.InstallDirectory,
         title = game.Name,
         created = Directory.Exists(game.InstallDirectory) ? Directory.GetCreationTime(game.InstallDirectory).ToString("yyyy-MM-dd HH:mm") : "",
@@ -421,10 +433,13 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         , isFavorite = entry?.IsFavorite == true, isPinned = entry?.IsPinned == true,
         lastPlayedAt = played?.LastPlayed, totalSeconds = played?.TotalSeconds ?? 0
     }; }).Cast<object>();
-        var manual = entries.Where(x => !x.IsHidden && IsGameCategory(x.Category) && !steamIds.Contains(x.Id))
+        // A Steam record stores preferences across uninstalls. Only discovery
+        // can put its game back in the launch list.
+        var manual = entries.Where(x => !x.IsHidden && IsGameCategory(x.Category) &&
+                !steamIds.Contains(x.Id) && SteamGameDiscovery.LinkedAppId(x) is null && !x.IsGameExecutableMissing())
             .Select(entry => { playtime.TryGetValue(entry.Id, out var played); return (object)new
             {
-                id = "manual-" + entry.Id, folder = entry.Id, title = entry.Name,
+                id = "manual-" + entry.Id, libraryId = entry.Id, folder = entry.Id, title = entry.Name,
                 created = "", size = "", version = "", starts = "", isDisc = false,
                 console = entry.Platform ?? "PC", titleId = "", launch = entry.Target,
                 steamAppId = entry.SteamAppId, args = SplitArguments(entry.Arguments),
@@ -440,6 +455,44 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
     private static bool IsGameCategory(string? category) => string.Equals(category, "game", StringComparison.OrdinalIgnoreCase) || string.Equals(category, "games", StringComparison.OrdinalIgnoreCase);
     private static string[] SplitArguments(string? arguments) => string.IsNullOrWhiteSpace(arguments) ? [] : [arguments];
     private static string ArtworkStamp(LibraryEntry entry) => string.Join('|', new[] { entry.Artwork.Icon.Path, entry.Artwork.Cover.Path, entry.Artwork.Hero.Path, entry.Artwork.Logo.Path }.Select(p => p is not null && File.Exists(p) ? File.GetLastWriteTimeUtc(p).Ticks.ToString() : ""));
+
+    private static bool IsMissingManualGame(LibraryEntry entry) =>
+        entry.IsGameExecutableMissing() && SteamGameDiscovery.LinkedAppId(entry) is null;
+
+    private async Task<object> UpdateMissingGameAsync(JsonObject args, bool remove)
+    {
+        var id = args["id"]?.GetValue<string>();
+        if (string.IsNullOrWhiteSpace(id)) throw new InvalidDataException("Missing game ID.");
+        if (_scrapeCancellation is not null)
+            throw new InvalidOperationException("Wait for scraping to finish before editing missing games.");
+
+        // Load after the picker closes. The menu only has a subset of the saved fields.
+        var entries = await _library.LoadAsync();
+        var entry = entries.SingleOrDefault(x => x.Id == id);
+        if (entry is null || !IsMissingManualGame(entry) || entry.Target != args["previousTarget"]?.GetValue<string>())
+            throw new InvalidOperationException("This game has changed. Reopen Missing Games to refresh the list.");
+
+        if (remove)
+        {
+            entries.Remove(entry);
+            await _library.SaveAsync(entries);
+            return new { ok = true };
+        }
+
+        var target = args["target"]?.GetValue<string>();
+        if (string.IsNullOrWhiteSpace(target) || !Path.IsPathFullyQualified(target) ||
+            !string.Equals(Path.GetExtension(target), ".exe", StringComparison.OrdinalIgnoreCase) || !File.Exists(target))
+            throw new InvalidDataException("Select an existing .exe file.");
+        var oldTarget = Environment.ExpandEnvironmentVariables(entry.Target?.Trim().Trim('"') ?? "");
+        var working = Environment.ExpandEnvironmentVariables(entry.WorkingDirectory?.Trim().Trim('"') ?? "");
+        // Keep an explicitly configured working directory if it is still usable.
+        if (!Directory.Exists(working) || !Path.IsPathFullyQualified(oldTarget) ||
+            string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(working)), Path.GetDirectoryName(oldTarget), StringComparison.OrdinalIgnoreCase))
+            entry.WorkingDirectory = Path.GetDirectoryName(target);
+        entry.Target = target;
+        await _library.SaveAsync(entries);
+        return new { ok = true, entry.IsHidden };
+    }
 
     private async Task<object[]> ListMenuItemsAsync()
     {
@@ -558,11 +611,34 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
     private async Task<object> SetGameFlagAsync(JsonObject args)
     {
         var folder = args["folder"]?.GetValue<string>() ?? ""; var flag = args["flag"]?.GetValue<string>() ?? "";
-        var game = SteamGameDiscovery.Discover().FirstOrDefault(x => string.Equals(x.InstallDirectory, folder, StringComparison.OrdinalIgnoreCase)) ?? throw new InvalidOperationException("Steam game was not found.");
-        var entries = await _library.LoadAsync(); var entry = entries.FirstOrDefault(x => x.Id == game.AppId);
-        if (entry is null) { entry = new LibraryEntry { Id=game.AppId, Name=game.Name, Category="game", Kind=ShortcutKind.Uri, Target=$"steam://rungameid/{game.AppId}" }; entries.Add(entry); }
-        if (flag == "favorite") entry.IsFavorite = !entry.IsFavorite; else if (flag == "pin") entry.IsPinned = !entry.IsPinned; else throw new InvalidDataException("Unsupported game flag.");
-        await _library.SaveAsync(entries); return new { ok=true, entry.IsFavorite, entry.IsPinned };
+        var id = args["libraryId"]?.GetValue<string>() ?? folder;
+        if (string.IsNullOrWhiteSpace(id)) throw new InvalidDataException("Missing game ID.");
+        if (flag == "hidden" && _scrapeCancellation is { IsCancellationRequested: false })
+            throw new InvalidOperationException("Wait for scraping to finish before changing game visibility.");
+        var entries = await _library.LoadAsync();
+        var entry = entries.LastOrDefault(x => IsGameCategory(x.Category) && string.Equals(x.Id, id, StringComparison.OrdinalIgnoreCase));
+        if (entry is null)
+        {
+            var game = SteamGameDiscovery.Discover().FirstOrDefault(x => x.AppId == id ||
+                (!string.IsNullOrEmpty(folder) && string.Equals(x.InstallDirectory, folder, StringComparison.OrdinalIgnoreCase)))
+                ?? throw new InvalidOperationException("Game was not found.");
+            entry = entries.LastOrDefault(x => x.Id == game.AppId);
+            if (entry is null)
+            {
+                entry = new LibraryEntry { Id = game.AppId, SteamAppId = game.AppId, Name = game.Name,
+                    Category = "game", Kind = ShortcutKind.Uri, Target = $"steam://rungameid/{game.AppId}" };
+                entries.Add(entry);
+            }
+        }
+        switch (flag)
+        {
+            case "hidden": entry.IsHidden = args["hidden"]?.GetValue<bool>() ?? throw new InvalidDataException("Missing visibility."); break;
+            case "favorite": entry.IsFavorite = !entry.IsFavorite; break;
+            case "pin": entry.IsPinned = !entry.IsPinned; break;
+            default: throw new InvalidDataException("Unsupported game flag.");
+        }
+        await _library.SaveAsync(entries);
+        return new { ok = true, entry.IsFavorite, entry.IsPinned, entry.IsHidden };
     }
 
     private async Task<object> ResetGameArtworkAsync(JsonObject args)
@@ -644,6 +720,12 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
     {
         AppendLog("GameMusic", message);
         Debug.WriteLine($"[GameMusic] {message}");
+    }
+
+    internal void LogGamepad(string message)
+    {
+        try { AppendLog("Gamepad", message); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Debug.WriteLine(ex); }
     }
 
     private void AppendLog(string level, string message)

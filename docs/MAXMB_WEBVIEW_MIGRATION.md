@@ -19,9 +19,13 @@ of the resulting AllyShell application.
 - Commands not yet ported continue through MaXMB's built-in browser-preview
   model. This keeps the complete XMB, WebGL2 wave, themes and menus visible
   without pretending that unsupported Rust features work.
-- The existing C# XInput reader is the sole gamepad input source in the host.
-  It emits `xmb-pad` events; MaXMB's browser Gamepad polling is suppressed in
-  host mode to prevent double navigation.
+- The C# reader combines XInput with direct Windows joystick input for
+  DualShock 4 and DualSense. Windows.Gaming.Input remains available as a
+  fallback. The host sends `xmb-pad` events and suppresses browser gamepad
+  actions to prevent double navigation. To isolate a physical controller,
+  open Gamepad and Key Bindings → Controller Selection and choose Direct.
+- The hidden WPF menu accepts input only if the WebView host failed to start
+  and was collapsed. The frontend consumes startup presses until release.
 
 ## Backend command inventory
 
@@ -69,8 +73,21 @@ then adapt `scan_library` and `launch_game` to the existing
   layer is migrated off, preventing the former two-stage startup audio.
 - The WPF preparation label was removed. WebView2 shows black until MaXMB's
   authentic intro owns the startup experience.
-- YouTube and Internet actions use a shared C# Chrome/Edge app-mode launcher;
-  the unsupported LibreWolf/browser mock is no longer entered by these items.
+- YouTube opens in an isolated WebView2 profile with no AllyShell bridge.
+  Right from Search selects Sign in in the top bar. Left returns to Search.
+  A selects or pauses. B goes back and stays on YouTube at the root.
+  Start (Options on PlayStation) exits to the XMB. Y opens the MaXMB
+  keyboard, where Start submits the search and B cancels it.
+  Mouse input stays active. The cursor appears on right-stick or touchpad
+  movement and hides after five seconds of inactivity, without disabling
+  clicks. Native DualShock 4 / DualSense touch requires Auto
+  or Sony Direct and full USB or extended Bluetooth reports. LT / L2
+  clicks and RT / R2 right-clicks inside the video browser. The Options
+  menu retains Open in Browser for the existing Chrome/Edge profile.
+  Internet actions still use the Chrome/Edge app-mode launcher.
+- Game Library and Artwork → Missing Games offers Select EXE and Remove.
+  Both recheck the stored path and the missing state before saving. Remove
+  requires confirmation and only removes the selected library record.
 - Keyboard preference is persisted as `disabled`, `xmb` or `windows`; the
   default is physical keyboard only. Windows mode invokes the touch keyboard.
 - `game_scrape` and `game_art_steam` now use the existing C# SteamGridDB
@@ -91,7 +108,7 @@ then adapt `scan_library` and `launch_game` to the existing
 - The former `coldboot.ogg` was byte-for-byte the supplied launch sound. The
   `coldboot` role now points to MaXMB's distinct `console_startup.ogg`; launch
   remains independently previewable. Startup sound can be disabled.
-- Native XInput emits press and release edges. Intro skip consumes the press
+- The native controller reader emits press and release edges. Intro skip consumes the press
   and does not re-arm that action until its physical release, rather than using
   a timing debounce.
 - External launch state suspends native input, Web Audio and frontend rendering.

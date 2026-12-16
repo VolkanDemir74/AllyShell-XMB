@@ -38,14 +38,20 @@ export const MediaMethods = {
   // hand) show up when their column is opened, without a restart.
   _liveRefresh(id) {
     if (String(id).startsWith("sec:")) { this._liveRefreshSection(id); return; }
-    if (!["game", "music", "photo", "video"].includes(id) || this._inGame) return;
+    if (!["home", "game", "music", "photo", "video"].includes(id) || this._inGame) return;
     const now = Date.now(); this._liveAt ||= {};
     if (now - (this._liveAt[id] || 0) < 8000) return;
     this._liveAt[id] = now;
     setTimeout(async () => {
       if (this.columns[this.selCat]?.id !== id) return;
       // (new games show with their own icon: their art online only comes with Game Recognition)
-      if (id === "game") { this._refreshGameColumn(); return; }
+      if (id === "game" || id === "home") {
+        const before = new Set((this._lastGames || []).map((g) => g.id));
+        await this._refreshGameColumn();
+        const after = this._lastGames || [];
+        if (before.size !== after.length || after.some((g) => !before.has(g.id))) await this._refreshHomeColumn();
+        return;
+      }
       // the whole list is read and built again only when the library's
       // fingerprint changed (files added, removed, renamed or changed): with a
       // big library that's a lot of work (and memory to clean up afterwards)

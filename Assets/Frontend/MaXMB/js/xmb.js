@@ -280,8 +280,9 @@ export class Xmb {
         { kind: "action", act: "inet_search", title: "Internet Search", sub: "", icon: { sys: "icon_inet_search.png" } },
       ] };
       case "tvvideo": return { id: "tvvideo", label: "TV/Video Services", icon: "icon_tv.png", items: [
-        // YouTube (the console's TV/Video Services capture): opens the browser on youtube.com
-        { kind: "action", act: "youtube", title: "YouTube", sub: "", icon: { art: "./assets/icons/system/youtube.png", gameArt: true, plainLabel: true, artCls: "yt-art" } },
+        { kind: "action", act: "youtube", title: "YouTube", sub: "Browse with your controller.",
+          opts: [{ act: "youtube", label: "Open YouTube" }, { act: "youtube_browser", label: "Open in Browser" }],
+          icon: { art: "./assets/icons/system/youtube.png", gameArt: true, plainLabel: true, artCls: "yt-art" } },
       ] };
       case "system": return { id: "system", label: "System", icon: "icon_poweroff.png", items: [
         { kind: "action", act: "system_desktop", title: "Return to Windows Desktop", sub: "", icon: { sys: "icon_remoteplay.png" } },
@@ -1189,6 +1190,7 @@ export class Xmb {
     const it = this._level().items[this._level().sel];
     if (!it) return;
     if (it.kind === "game") this._gameOptions(it.game);
+    else if (it.missingGame) this._missingGameOptions(it.missingGame);
     else if (it.kind === "user") this._userOptions(it.user);
     else if (it.psnAuth) this._accountOptions(it);
     // (the user's card: its profile only with Cross, not Triangle)
@@ -1326,7 +1328,8 @@ export class Xmb {
       case "theme_reset": return this._resetThemeSettings();
       case "theme_load": return this._loadThemePreset(it && it.tpreset);
       case "inet_browser": return this._openWebApp("https://www.google.com/");
-      case "youtube": return this._openWebApp("https://www.youtube.com/");
+      case "youtube": return this._openYouTube();
+      case "youtube_browser": return this._openWebApp("https://www.youtube.com/");
       case "launch_home": if (this._homeGame) { this.audio.play("enter", 0.6); this._launch(this._homeGame); } return;
       case "inet_search": return this._openWebApp("https://www.google.com/");
       // (the old WebView2 in-app browser was removed; _openInternet is a
@@ -1350,6 +1353,8 @@ export class Xmb {
       case "scrape_cancel": return call("scrape_job_cancel").then(() => this._shotFeedback("Cancellation requested."));
       case "music_scrape_start": return this._musicScrapeStart();
       case "menu_item_add": return this._menuItemEditor(null);
+      case "missing_games": return this._openMissingGames(it);
+      case "missing_game_options": return this._missingGameOptions(it.missingGame);
       case "medit_target": return this._menuEditTarget();
       case "medit_save": return this._menuEditorSave();
       case "medit_cancel": this._menuDraft=null; return this._back();
@@ -1461,6 +1466,21 @@ export class Xmb {
   _categoryReset(id) {
     const c = this._menuConfig(); c.hiddenCategories = (c.hiddenCategories || []).filter((x) => x !== id); if (c.categoryNames) delete c.categoryNames[id];
     c.categoryOrder = [...BASE_COLUMNS]; return this._categoryApply();
+  }
+  async _openYouTube() {
+    if (this._youtubeActive) return;
+    this._youtubeActive = true;
+    this.audio.enterGame();
+    this.setLowPower(2);
+    try { await call("youtube_open"); }
+    catch (e) { this._leaveYouTube(String(e)); }
+  }
+  _leaveYouTube(error) {
+    if (!this._youtubeActive) return;
+    this._youtubeActive = false;
+    this.audio.leaveGame();
+    this.setLowPower(0);
+    if (error) this._shotFeedback(error, "error");
   }
   async _openWebApp(url) {
     const result = await call("open_web_app", { url }).catch((e) => ({ ok: false, error: String(e) }));
