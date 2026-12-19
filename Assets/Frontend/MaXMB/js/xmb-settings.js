@@ -28,6 +28,7 @@ export const SettingsMethods = {
       ["Power Save Settings", "icon_powersave_setting.png"],
       ["Display Settings", "icon_display_setting.png"],
       ["Date and Time Settings", "icon_datetime_setting.png"],
+      ["Yazılım Hakkında", "icon_update.png"],
     ];
     // Icons shown INSIDE any Settings subsection are the generic Setting icon.
     const SI = { sys: "icon_setting_item.png" };
@@ -133,6 +134,10 @@ export const SettingsMethods = {
           sub: "On: Saves the converted videos after preloading on the system's directory instead of the Windows Temp folder. This means that the converted videos get saved instead of being deleted after turning off the system. This is recommended to not have to manually preload every time you enter into the system." },
       ],
       "Game Settings": [
+        { kind: "setting", ctl: "microtrailers", title: "Steam Icon Previews", icon: SI,
+          sub: "Automatically fetch and loop silent Steam clips inside selected game icons. Local previews take priority." },
+        { kind: "setting", ctl: "gameambient", title: "Game Ambient Mode", icon: SI,
+          sub: "After 12 seconds, show only the game background. Press any menu button to return." },
         { kind:"drill", title:"Game Sorting", icon:SI, children:[
           {kind:"action",act:"game_sort::recent",title:"Last Played (Default)",icon:SI},{kind:"action",act:"game_sort::name_az",title:"Name A-Z",icon:SI},{kind:"action",act:"game_sort::name_za",title:"Name Z-A",icon:SI},{kind:"action",act:"game_sort::created_desc",title:"Recently Added",icon:SI},{kind:"action",act:"game_sort::most_played",title:"Most Played",icon:SI},{kind:"action",act:"game_sort::manual",title:"Manual Order",icon:SI}
         ] },
@@ -194,6 +199,10 @@ export const SettingsMethods = {
       ],
       "System Settings": [
         { kind: "setting", ctl: "autostart", title: "Start at Windows Startup", icon: SI },
+        { kind: "setting", ctl: "startmin", title: "Start Minimized", icon: SI,
+          sub: "Start in the system tray. Open AllyShell from its tray icon or with the PS / Xbox button." },
+        { kind: "setting", ctl: "closetray", title: "Close to System Tray", icon: SI,
+          sub: "Keep AllyShell running when you close the window. Use Exit to quit completely." },
         { kind: "setting", ctl: "boot", title: "Boot Intro", icon: SI },
         { kind: "setting", ctl: "bootlook", title: "Keep Personalization Options when Booting", icon: SI,
           sub: "On: The intro and Log In screen use the last personalization options used on the system." },
@@ -215,10 +224,18 @@ export const SettingsMethods = {
     drills["Gamepad and Key Bindings"] = [
       { kind: "action", act: "gamepad_select", title: "Controller Selection", icon: SI,
         sub: "Choose a controller. For DualShock 4 or DualSense, choose Direct to use it without Steam Input." },
+      { kind: "setting", ctl: "guideshell", title: "PS / Xbox Button - Show AllyShell", icon: SI,
+        sub: "Bring AllyShell to the front. Pressing again keeps it open." },
+      { kind: "setting", ctl: "guidehome", title: "PS / Xbox Button - HOME Menu", icon: SI,
+        sub: "Open HOME during games. Turn off if Steam Big Picture or Xbox Game Bar also opens. Start + Back still works." },
       { kind: "setting", ctl: "vkb", title: "On-Screen Keyboard", icon: SI },
       { kind: "action", act: "keybinds", title: "Change Keybinds", icon: SI },
     ];
     drills["Game Library and Artwork"] = drills["Game Settings"];
+    drills["Yazılım Hakkında"] = [
+      { kind: "action", act: "check_updates", title: "Güncellemeleri Kontrol Et", icon: { sys: "icon_download.png" },
+        sub: `Yüklü sürüm: AllyShell v${this.appInfo?.version}  •  Windows x64` },
+    ];
     drills["Media Settings"] = [
       ...drills["Video Settings"], ...drills["Music Settings"],
       { kind: "drill", title: "Media Folders", icon: SI, childrenFn: this._mediaFolderItems },
@@ -232,7 +249,7 @@ export const SettingsMethods = {
     ];
     // Descriptions shown under the selected item (match the real XMB wording).
     const descs = {
-      "System Update": "Updates the system software on this system.",
+      "Yazılım Hakkında": `AllyShell v${this.appInfo?.version}  •  GitHub güncellemeleri`,
       "Game Settings": "Adjusts settings for games.",
       "Video Settings": "Adjusts settings for video.",
       "Music Settings": "Adjusts settings for music.",
@@ -534,6 +551,8 @@ export const SettingsMethods = {
       case "keepsongs": return s?.behavior?.keepPreloadedSongs ? "On" : "Off";
       case "mpvisualizer": return s?.behavior?.mpVisualizer === false ? "Off" : "On";
       case "gamenotitle": return s?.behavior?.gameHideTitle ? "On" : "Off";
+      case "gameambient": return s?.behavior?.gameAmbient === false ? "Off" : "On";
+      case "microtrailers": return s?.behavior?.steamIconPreviews === false ? "Off" : "On";
       case "gameband": return s?.behavior?.gameBand === false ? "Off" : "On";
       case "keepvideos": return s?.behavior?.keepPreloadedVideos ? "On" : "Off";
       case "deltemp": return s?.behavior?.deleteTempFiles ? "On" : "Off";
@@ -545,6 +564,9 @@ export const SettingsMethods = {
       case "friendmax": return String(this._friendCfg().max);
       case "music": return u?.musicEnabled === false ? "Off" : "On";
       case "fullscreen": return s?.behavior?.fullscreen ? "On" : "Off";
+      case "startmin": return s?.behavior?.startMinimized ? "On" : "Off";
+      case "closetray": return s?.behavior?.closeToTray === false ? "Off" : "On";
+      case "guideshell": return s?.input?.guideShell === false ? "Off" : "On";
       case "autostart": return s?.behavior?.autostart ? "On" : "Off";
       case "boot": return s?.behavior?.bootAnimation ? "On" : "Off";
       case "bootlook": return s?.behavior?.keepBootLook === false ? "Off" : "On";
@@ -561,6 +583,7 @@ export const SettingsMethods = {
       case "stillwaves": return s?.behavior?.stillWaves ? "On" : "Off";
       case "menublur": return MENU_BLUR.find((m) => m[0] === menuBlurOf(s?.behavior))[1];
       case "lowpower": return s?.behavior?.lowPowerMode ? "On" : "Off";
+      case "guidehome": return s?.input?.guideHome === false ? "Off" : "On";
       case "vkb": return ({ xmb: "XMB On-Screen Keyboard", windows: "Windows Touch Keyboard", disabled: "Physical Keyboard Only" })[s?.behavior?.keyboardMode || "disabled"];
       case "iconstyle": return Object.fromEntries(ICON_STYLES)[this._iconStyle()];
       case "reactivebg": return u?.theme?.reactiveBackdrop ? "On" : "Off";
@@ -626,6 +649,8 @@ export const SettingsMethods = {
       case "ibshadow": u.theme.infoShadow = u.theme.infoShadow === false; this._persistUser(); this._applyTextLook(); break;
       case "clockshadow": u.theme.clockShadow = u.theme.clockShadow === false; this._persistUser(); this._applyTextLook(); break;
       case "gamenotitle": s.behavior.gameHideTitle = !s.behavior.gameHideTitle; this._persistSettings(); this._render(); this._onSelect(); break;
+      case "gameambient": s.behavior.gameAmbient = s.behavior.gameAmbient === false; this._persistSettings(); break;
+      case "microtrailers": s.behavior.steamIconPreviews = s.behavior.steamIconPreviews === false; this._persistSettings(); break;
       case "gameband": s.behavior.gameBand = s.behavior.gameBand === false; this._persistSettings(); this._render(); this._onSelect(); break;
       case "keepvideos": s.behavior.keepPreloadedVideos = !s.behavior.keepPreloadedVideos; this._persistSettings(); break;
       case "deltemp": s.behavior.deleteTempFiles = !s.behavior.deleteTempFiles; this._persistSettings(); break;
@@ -644,8 +669,24 @@ export const SettingsMethods = {
       case "themefolders": u.theme.themeFolders = !u.theme.themeFolders; this._persistUser(); this._runLocked("theme", "Please wait...", () => this._applyThemes(true).catch((e) => console.warn("theme", e))); break;
       case "lowpower": s.behavior.lowPowerMode = !s.behavior.lowPowerMode; this._persistSettings();
         { const lvl = this._inGame ? 2 : (document.hasFocus() ? 0 : 1); this._lowPower = -1; this.setLowPower(lvl); } break;
+      case "guidehome":
+        s.input ??= {};
+        s.input.guideHome = s.input.guideHome === false;
+        this._persistSettings();
+        break;
       case "vkb": { const modes = ["disabled", "xmb", "windows"], at = modes.indexOf(s.behavior.keyboardMode || "disabled"); s.behavior.keyboardMode = modes[(at + 1) % modes.length]; s.behavior.virtualKeyboard = s.behavior.keyboardMode === "xmb"; VIRTUAL_KB.mode = s.behavior.keyboardMode; VIRTUAL_KB.on = s.behavior.virtualKeyboard; this._persistSettings(); break; }
-      case "autostart": s.behavior.autostart = !s.behavior.autostart; call("set_autostart", { enable: s.behavior.autostart }); this._persistSettings(); break;
+      case "startmin": s.behavior.startMinimized = !s.behavior.startMinimized; this._persistSettings(); break;
+      case "closetray": s.behavior.closeToTray = s.behavior.closeToTray === false; this._persistSettings(); break;
+      case "guideshell": s.input ??= {}; s.input.guideShell = s.input.guideShell === false; this._persistSettings(); break;
+      case "autostart": {
+        const enable = !s.behavior.autostart;
+        call("set_autostart", { enable }).then(() => {
+          s.behavior.autostart = enable;
+          this._persistSettings();
+          this._layoutItems(this.root.clientWidth, this.root.clientHeight);
+        }).catch(() => this._shotFeedback("Could not update Windows startup.", "error"));
+        break;
+      }
       case "boot": s.behavior.bootAnimation = !s.behavior.bootAnimation; this._persistSettings(); break;
       case "bootlook": s.behavior.keepBootLook = s.behavior.keepBootLook === false; this._persistSettings(); break;
       case "startsound": s.behavior.startupSound = s.behavior.startupSound === false; this._persistSettings(); break;

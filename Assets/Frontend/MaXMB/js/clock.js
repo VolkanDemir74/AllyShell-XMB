@@ -29,7 +29,19 @@ export class InfoBox {
           <span class="ib-friends"><span class="ib-dot"></span><span class="ib-count">0</span></span>
           <img class="ib-mail" src="./assets/icons/theme/icon_mbox.png" alt="">
         </div>
-        <span class="ib-dt"><span class="ib-date"></span><span class="ib-time"></span></span>
+        <span class="ib-dt">
+          <span class="ib-power" hidden role="img">
+            <svg viewBox="0 0 36 18" aria-hidden="true">
+              <rect x="1" y="2" width="30" height="14" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/>
+              <path d="M33 6h2v6h-2z" fill="currentColor"/>
+              <rect class="ib-charge" x="3.5" y="4.5" height="9" rx="1" fill="currentColor"/>
+            </svg>
+            <span class="ib-percent"></span>
+            <svg class="ib-bolt" viewBox="0 0 12 20" aria-hidden="true"><path fill="currentColor" d="M7 0 0 11h5l-1 9 8-12H7z"/></svg>
+            <svg class="ib-plug" viewBox="0 0 14 20" aria-hidden="true"><path fill="currentColor" d="M3 1h2v5h4V1h2v5h2v3a6 6 0 0 1-5 6v4H6v-4a6 6 0 0 1-5-6V6h2z"/></svg>
+          </span>
+          <span class="ib-date"></span><span class="ib-time"></span>
+        </span>
         <svg class="ib-clock" viewBox="0 0 40 40" width="26" height="26">
           <!-- (its face: darkened inside the ring, most just inside its top-left
                edge, as the ring's own shadow falls in: the console's captures) -->
@@ -52,8 +64,23 @@ export class InfoBox {
       profile: this.el.querySelector(".ib-profile"),
       plus: this.el.querySelector(".ib-plus"),
       mail: this.el.querySelector(".ib-mail"),
+      power: this.el.querySelector(".ib-power"),
+      charge: this.el.querySelector(".ib-charge"),
+      percent: this.el.querySelector(".ib-percent"),
     };
     this._render();
+  }
+  setBattery(status) {
+    const { power, charge, percent } = this.$;
+    const level = status?.percent;
+    power.hidden = !Number.isInteger(level) || level < 0 || level > 100;
+    this.el.classList.toggle("has-battery", !power.hidden);
+    if (power.hidden) return;
+    charge.setAttribute("width", String(25 * level / 100));
+    percent.textContent = level + "%";
+    power.dataset.state = status.charging ? "charging" : status.pluggedIn ? "plugged" : level <= 20 ? "low" : "normal";
+    const label = status.charging ? "Charging" : status.pluggedIn ? "Plugged in" : "Battery";
+    power.setAttribute("aria-label", label + " " + level + "%");
   }
   _render() {
     // visibility (not display) so the reserved space: and box length: stay put

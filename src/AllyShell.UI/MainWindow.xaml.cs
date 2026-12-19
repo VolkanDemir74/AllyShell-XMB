@@ -85,8 +85,19 @@ public partial class MainWindow : Window
 
     private static string SystemIcon(string name) => Path.Combine(AppContext.BaseDirectory,"Assets","Icons","System","XMB",name);
 
+    private void StartController()
+    {
+        _pad = new XInputGamepad { SelectedControllerId = _selectedGamepadId };
+        _pad.Diagnostic += message => _webBridge?.LogGamepad(message);
+        _pad.ButtonPressed += OnPad;
+        _pad.ButtonReleased += OnPadReleased;
+        _pad.ButtonRepeated += OnPadRepeat;
+        _ = _pad.RunAsync(_padCts.Token);
+    }
+
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
+        Loaded -= OnLoaded;
         await InitializeWebFrontendAsync();
         var settingsPath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AllyShell","settings.json");
         _settings=await SoundSettings.LoadAsync(settingsPath);
@@ -104,12 +115,6 @@ public partial class MainWindow : Window
         _sound?.StartMusic();
         ShowMainHints();
         _session.StateChanged += state => Dispatcher.Invoke(() => OnSessionStateChanged(state));
-        _pad = new XInputGamepad { SelectedControllerId = _selectedGamepadId };
-        _pad.Diagnostic += message => _webBridge?.LogGamepad(message);
-        _pad.ButtonPressed += OnPad;
-        _pad.ButtonReleased += OnPadReleased;
-        _pad.ButtonRepeated += OnPadRepeat;
-        _ = _pad.RunAsync(_padCts.Token);
         var clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         clockTimer.Tick += (_, _) => Clock.Text = DateTime.Now.ToString("HH:mm");
         clockTimer.Start();
@@ -120,8 +125,9 @@ public partial class MainWindow : Window
 
     private void OnPad(string button) => Dispatcher.Invoke(() =>
     {
-        if (_externalInputSuspended) return;
-        if (RouteYouTubePad(button)) return;
+        if (_externalInputSuspended) { HandleHomePad(button); return; }
+        if (button == "Guide") { ShowShellFromGuide(); return; }
+        if (_inTray || WindowState == WindowState.Minimized || RouteYouTubePad(button)) return;
         if (_webFrontendReady && _webBridge is not null)
         {
             var action = MapPadButton(button);
@@ -148,7 +154,9 @@ public partial class MainWindow : Window
 
     private void OnPadReleased(string button) => Dispatcher.Invoke(() =>
     {
-        if (YouTubeHost.IsVisible) return;
+        if (button == "Back") _homeBack = false;
+        if (button == "Start") _homeStart = false;
+        if (_inTray || WindowState == WindowState.Minimized || YouTubeHost.IsVisible) return;
         var action = MapPadButton(button);
         if (!_externalInputSuspended && _webFrontendReady && _webBridge is not null && action is not null)
             _ = _webBridge.EmitAsync("xmb-pad", new { released = action });
@@ -156,8 +164,8 @@ public partial class MainWindow : Window
 
     private void OnPadRepeat(string button) => Dispatcher.Invoke(() =>
     {
-        if (_externalInputSuspended || !_webFrontendReady || _webBridge is null) return;
-        if (RouteYouTubePad(button)) return;
+        if (_inTray || WindowState == WindowState.Minimized || _externalInputSuspended || !_webFrontendReady || _webBridge is null) return;
+        if (button == "Guide" || RouteYouTubePad(button)) return;
         var action = MapPadButton(button);
         if (action is "left" or "right" or "up" or "down") _ = _webBridge.EmitAsync("xmb-pad", new { a = action, rep = true });
     });
@@ -220,7 +228,7 @@ public partial class MainWindow : Window
             _webBridge = new WebViewBridge(XmbWebView, this);
             try { _webBridge.InitializeReleaseLog(); }
             catch (Exception ex) { MessageBox.Show($"AllyShell log file could not be written:\n{ex.Message}", "AllyShell Logging Error", MessageBoxButton.OK, MessageBoxImage.Error); throw; }
-            _webBridge.ExternalInputSuspensionChanged += suspended => Dispatcher.Invoke(() => _externalInputSuspended = suspended);
+            _webBridge.ExternalInputSuspensionChanged += suspended => Dispatcher.Invoke(() => SetExternalInput(suspended));
             _webBridge.Attach();
             XmbWebView.CoreWebView2.AddWebResourceRequestedFilter(
                 "https://allyshell.asset/*", CoreWebView2WebResourceContext.All);
@@ -233,6 +241,9 @@ public partial class MainWindow : Window
                     {
                         ".png" => "image/png", ".webp" => "image/webp", ".gif" => "image/gif",
                         ".jpeg" or ".jpg" => "image/jpeg", ".bmp" => "image/bmp",
+                        ".webm" => "video/webm", ".mp4" => "video/mp4",
+                        ".mp3" => "audio/mpeg", ".m4a" => "audio/mp4", ".wav" => "audio/wav",
+                        ".flac" => "audio/flac", ".ogg" => "audio/ogg", ".opus" => "audio/ogg",
                         _ => "application/octet-stream"
                     };
                     args.Response = XmbWebView.CoreWebView2.Environment.CreateWebResourceResponse(
@@ -275,6 +286,7 @@ public partial class MainWindow : Window
                     return;
                 }
                 _webFrontendReady = true;
+                if (_inTray) SuspendFrontend();
                 XmbWebView.Focus();
                 _ = _webBridge.EmitAsync("xmb-pad", new { native = true });
             };
@@ -283,6 +295,14 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             Debug.WriteLine(ex);
+            try
+            {
+                var logs = Path.Combine(AllyShell.Core.Data.AllyShellPaths.Root, "Logs");
+                Directory.CreateDirectory(logs);
+                File.AppendAllText(Path.Combine(logs, "webview.log"),
+                    $"{DateTimeOffset.Now:O} [startup] XMB initialization failed: {ex}{Environment.NewLine}");
+            }
+            catch (Exception logError) { Debug.WriteLine(logError); }
             WebFrontendHost.Visibility = Visibility.Collapsed;
             _webFrontendReady = false;
             _legacyInputEnabled = true;
@@ -513,6 +533,8 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        DisposeTray();
+        SetExternalInput(false);
         CloseYouTube(notify: false);
         _backgroundCts?.Cancel();
         _padCts.Cancel();

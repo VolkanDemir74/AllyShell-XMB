@@ -1,7 +1,8 @@
 // XMB: game (the Xmb class's methods, from xmb.js; put on its prototype there)
 import { CONSOLES, FORMAT_NAMES, GAME_MEDIA, MEDIA_MODES, TRI_ZOOM, discIcon, fitArtRatio, folderName, gameName, isHomeGame, poss, winPath } from "./xmb-shared.js";
-import { assetUrl, bumpAsset, call, cmpBase, cmpNatural, cmpText, logLine, noExt, stillUrl, thumbUrl } from "./api.js";
+import { IN_ALLYSHELL, assetUrl, bumpAsset, call, cmpBase, cmpNatural, cmpText, logLine, noExt, stillUrl, thumbUrl } from "./api.js";
 import { sysUrl } from "./themes.js";
+import { choosePreview, isManualGame, manualPreviewId } from "./steam-previews.js";
 // (Game Settings > Trophies > Off, for a game with trophies won on this computer)
 // (a game known by its name alone renamed: what it's recognized as may change)
 const RENAME_WARNING = "If you change this game's name, its Trophy Collection might change if the new name is recognized as a different game. Continue?";
@@ -702,7 +703,17 @@ Are you sure you want to continue?`,
     if(!prepared||prepared.it!==it||prepared.seq!==seq){this._prepareGameMusic(it,seq);}
     const active=this._musicPrepared;
     if(!active)return;
-    active.promise.then(r=>{if(seq!==this._musicPrepareSeq||this._level().items[this._level().sel]!==it||!this._stillRevealed(it)){logLine("warn","[GameMusic] Playback cancelled reason=stale-selection");return;}logLine("info",`[GameMusic] Playback starting totalSelectionMs=${Math.round(performance.now()-(this._musicSelectedAt||performance.now()))}`);this.audio.playMusic(r.url,(mc.volume??50)/100,true,mc.loop!==false);}).catch(e=>{if(seq===this._musicPrepareSeq)this._shotFeedback(`Playback failed: ${e}`,"error");});
+    const selected = () => seq === this._musicPrepareSeq && this._level()?.items[this._level().sel] === it && this._stillRevealed(it);
+    const fallback = mc.offlineFallback !== false && g.musicFallback ? assetUrl(g.musicFallback) : null;
+    active.promise.then(r => {
+      if (!selected()) return;
+      this.audio.playMusic(r.url, (mc.volume ?? 50) / 100, true, mc.loop !== false, fallback);
+    }).catch(() => {
+      if (!selected()) return;
+      this.audio.discardPreparedPreview();
+      if (fallback) this.audio.playMusic(fallback, (mc.volume ?? 50) / 100, true, mc.loop !== false);
+      else logLine("warn", "[GameMusic] Online theme unavailable, no local fallback");
+    });
   },
   // (games, and section items with a .json giving a gif / background / music)
   _revealGame(it) {
@@ -737,6 +748,8 @@ Are you sure you want to continue?`,
         v.addEventListener(gif ? "load" : "loadedmetadata", fit, { once: true });
         frame.appendChild(v); if (!gif) v.play().catch(() => {}); this._previewVid = v;
       }
+    } else if (IN_ALLYSHELL && (it.game?.steamAppId || isManualGame(it.game)) && !g.preview && this.settings?.behavior?.steamIconPreviews !== false) {
+      this._steamIconPreview(it);
     }
     // (the game's own music: not the Background Music, so it plays with that off too)
     const mc=this._gameThemeCfg();
@@ -746,12 +759,63 @@ Are you sure you want to continue?`,
     else if(it.game)logLine("info",`[GameMusic] Playback skipped provider=${g.musicProvider||"none"} mediaIdPresent=${!!g.musicMediaId} userPresent=${!!this.user} enabled=${mc.enabled!==false}`);
   },
   async _autoThemeMusic(game,it){const key=game.folder||game.id;if(!key)return;const tried=(this._themeMusicTried ||= new Set());if(tried.has(key))return;tried.add(key);const c=this._gameThemeCfg(),term=String(c.searchTemplate||"{GameName} Main Theme").replaceAll("{GameName}",game.title||"");try{const rows=await call("game_music_search",{term,fallbackTerms:[`${game.title} Theme Music`,`${game.title} Main Menu Theme`,`${game.title} Soundtrack`]});if(!rows?.length){this._shotFeedback("No Music Found");return;}const row=rows[0];if(row.sourceType==="YouTubeReference"){await call("game_music_set",{folder:game.folder,url:row.url,provider:row.provider,mediaId:row.mediaId,title:row.title,searchQuery:row.searchQuery,manual:false});this._shotFeedback("YouTube reference saved; it is not a playable audio assignment.");return;}await call("game_music_set",{folder:game.folder,url:row.url,provider:row.provider,mediaId:row.mediaId,title:row.title,searchQuery:row.searchQuery,manual:false});game.music=row.url;}catch(e){logLine("warn","automatic theme music search failed",e);}},
-  _stopGameMedia() {
+  async _steamIconPreview(it) {
+    const frame = it._el?.querySelector(".art-frame");
+    if (!frame || this._launching || this._inGame) return;
+    const request = this._pendingClip = {};
+    let src;
+    try {
+      const active = () => this._pendingClip === request && frame.isConnected && this._stillRevealed(it);
+      const appId = isManualGame(it.game)
+        ? await manualPreviewId(it.game, active, msg => { if (!this.overlay) this._shotFeedback(msg); })
+        : it.game.steamAppId;
+      if (!appId || !active()) return;
+      request.downloading = true;
+      src = await call("steam_microtrailer", { appId: String(appId) });
+    }
+    catch { return; }
+    finally { if (this._pendingClip === request) this._pendingClip = null; else src = null; }
+    const level = this._level();
+    if (!src || this._previewVid || !frame.isConnected || this._launching ||
+        level?.items[level.sel] !== it || !this._stillRevealed(it)) return;
+
+    const video = document.createElement("video");
+    video.className = "preview-vid steam-clip";
+    video.muted = true;
+    video.loop = true;
+    video.playsInline = true;
+    const fallback = () => {
+      if (this._previewVid === video) this._removeIconPreview();
+    };
+    video.addEventListener("error", fallback, { once: true });
+    video.addEventListener("playing", () => {
+      if (this._previewVid !== video) return;
+      frame._previewOn = true;
+      fitArtRatio(frame, video.videoWidth, video.videoHeight);
+      video.classList.add("ready");
+    }, { once: true });
+    this._previewVid = video;
+    frame.appendChild(video);
+    video.src = src;
+    if (this._lowPower) video._lpPaused = true;
+    else video.play().catch(() => { if (!video._lpPaused) fallback(); });
+  },
+  _removeIconPreview() {
     if (this._previewVid) {
-      const fr = this._previewVid.parentElement;
-      this._previewVid.remove(); this._previewVid = null;
+      const v = this._previewVid, fr = v.parentElement;
+      this._previewVid = null;
+      v.remove();
+      if (v.tagName === "VIDEO") { v.pause(); v.removeAttribute("src"); v.load(); }
       if (fr) { fr._previewOn = false; if (fr._iconAr) fitArtRatio(fr, ...fr._iconAr); else fitArtRatio(fr, 16, 9); }
     }
+  },
+  _stopIconPreview() {
+    if (this._pendingClip?.downloading) call("steam_microtrailer", {}).catch(() => {});
+    this._pendingClip = null;
+    this._removeIconPreview();
+  },
+  _stopGameMedia() {
+    this._stopIconPreview();
     this.audio.stopPreview();
   },
 
@@ -770,7 +834,9 @@ Are you sure you want to continue?`,
     this.overlay = this.gameMenu;
     const done = () => { this.overlay = null; if (el) el.classList.remove("gm-open", "gm-band"); };
     this.gameMenu.open({ withBg, fmt: game.console || "PS3", lower: [
-      { id:"start", label:"Start" }, { id:"info", label:"Information" }, { id:"artwork", label:"Artwork Management" }, { id:"musicmgmt", label:"Music Management" }, { id:"resetart", label:"Reset Artwork" },
+      { id:"start", label:"Start" }, { id:"info", label:"Information" },
+      ...(IN_ALLYSHELL && isManualGame(game) && !game.preview ? [{ id:"iconpreview", label:"Icon Preview" }] : []),
+      { id:"artwork", label:"Artwork Management" }, { id:"musicmgmt", label:"Music Management" }, { id:"resetart", label:"Reset Artwork" },
       { id:"favorite", label:"Add to Favorites" }, { id:"pin", label:"Pin to Home" }, { id:"search", label:"Internet Search" },
       { id:"hide", label:"Hide" }, { id:"delete", label:"Remove" },
     ], subs: {
@@ -787,6 +853,7 @@ Are you sure you want to continue?`,
       }
       if (id === "start") { this.gameMenu.close(); done(); this.audio.play("enter", 0.6); this._launch(game); return; }
       if (id === "info") { this.audio.play("enter", 0.5); this.gameMenu.close(); done(); this._gameInfoPanel(game); return; }
+      if (id === "iconpreview") { this.gameMenu.close(); done(); return choosePreview(this, game); }
       if (id === "artwork") { this.gameMenu.close(); done(); this._artworkManagement(game); return; }
       if (id === "musicmgmt") { this.gameMenu.close(); done(); this._musicManagement(game); return; }
       if (id === "resetart") { this.gameMenu.close(); done(); this._resetArtwork("all", game.folder); return; }

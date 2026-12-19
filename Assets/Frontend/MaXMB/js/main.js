@@ -9,6 +9,7 @@ import { WaveBackground } from "./wave.js";
 import { InfoBox } from "./clock.js";
 import { playIntro } from "./intro.js";
 import { Xmb } from "./xmb.js";
+import { UpdateMenu } from "./updates.js";
 import { loadPsnAvatars, ColorPicker, OnScreenKeyboard } from "./ui.js";
 import { startMarquees } from "./marquee.js";
 import { startGlyphs } from "./glyphs.js";
@@ -40,6 +41,20 @@ const wave = new WaveBackground(document.getElementById("wave"), { guard: waveGu
 // (the rest of the look before anyone signs in: xmb.js start, _bootLookApply)
 wave.resetWaveParams();
 const infobox = new InfoBox(document.getElementById("infobox"));
+if (window.__ALLY_SHELL__) {
+  let readingPower = false;
+  const refreshPower = async () => {
+    if (readingPower || document.hidden || !document.hasFocus()) return;
+    readingPower = true;
+    try { infobox.setBattery(await call("battery_status")); }
+    catch { infobox.setBattery(null); }
+    finally { readingPower = false; }
+  };
+  window.addEventListener("focus", refreshPower);
+  document.addEventListener("visibilitychange", refreshPower);
+  setInterval(refreshPower, 10000);
+  refreshPower();
+}
 
 // apply system-wide volumes + brightness + time format from saved settings at boot
 audio.setMasterVolume((settings.behavior?.volume ?? 100) / 100);
@@ -88,6 +103,25 @@ const xmb = new Xmb(audio, wave, {
   infobox,
 });
 xmb.setContext(settings, appInfo);
+xmb.updates = new UpdateMenu(xmb);
+// Pointer selection bypasses onInput. Consume the wake click before it can launch a game.
+window.addEventListener("pointermove", () => {
+  if (xmb._ambientTimer) xmb._armIdle();
+}, { passive: true });
+window.addEventListener("pointerdown", (e) => {
+  if (!document.body.classList.contains("game-ambient")) return;
+  xmb._armIdle();
+  e.stopImmediatePropagation();
+  const type = e.button === 2 ? "contextmenu" : "click";
+  const swallow = event => { event.preventDefault(); event.stopImmediatePropagation(); };
+  window.addEventListener(type, swallow, { capture: true, once: true });
+  setTimeout(() => window.removeEventListener(type, swallow, true), 800);
+}, true);
+window.addEventListener("blur", () => {
+  clearTimeout(xmb._ambientTimer);
+  document.body.classList.remove("game-ambient");
+});
+window.addEventListener("focus", () => { if (xmb.levels?.length) xmb._armIdle(); });
 
 // Dev/debug hooks (harmless in production): let headless tests and the console
 // reach the live XMB + wave instances.
@@ -312,6 +346,13 @@ window.addEventListener("focus", () => { _focusedAt = performance.now(); });
 window.addEventListener("keydown", (e) => {
   audio.unlock();
   Input.lastKind = "keyboard";
+  if (document.body.classList.contains("game-ambient")) {
+    xmb._armIdle();
+    bootKeys.add(e.code); // ignore repeats until keyup
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    return;
+  }
   if (startingUp() || bootKeys.has(e.code) || (e.repeat && !_keysDown.has(e.code) && Keybinds.actionFor(e.code) === "enter")) {
     // Allow the intro listener to see a new key, never a held boot key.
     if (e.repeat || bootKeys.has(e.code)) e.stopImmediatePropagation();
@@ -455,6 +496,10 @@ listen("app-shutdown", () => {
   audio.enterGame();
   xmb.setLowPower(2);
 });
+listen("tray-state", (hidden) => {
+  xmb._inTray = !!hidden;
+  xmb.setLowPower(hidden ? 2 : 0);
+});
 listen("external-state", (p) => {
   const running = !!p?.running;
   document.body.classList.toggle("in-game", running);
@@ -484,6 +529,11 @@ listen("xmb-pad", async (p) => {
   // the right stick, read natively while the browser is up: the on-screen keyboard moves
   if (p.rs) { if (xmb.browserActive && OnScreenKeyboard.active) OnScreenKeyboard.active.onRightStick(p.rs[0], p.rs[1]); return; }
   if (!p.a || _inputBarrier.has(p.a)) return;
+  if (document.body.classList.contains("game-ambient")) {
+    _inputBarrier.add(p.a);
+    xmb._armIdle();
+    return;
+  }
   // Consume input before awaiting audio. The menu could be visible by the
   // time unlock resolves, even though this press came from the black screen.
   if (startingUp() && (!window.__introSkip || p.rep)) {
@@ -747,5 +797,6 @@ async function boot() {
   // (the System can't save in its own folder: said once, at the start)
   try { const w = await call("content_writable"); if (w && w.ok === false) xmb.warnNotWritable(w.dir); } catch (e) {}
   audio.setBuffering(false);
+  if (window.__ALLY_SHELL__ && !loggedOut && !resume) xmb.updates.check(true);
 }
 boot();

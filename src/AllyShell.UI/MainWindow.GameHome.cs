@@ -1,0 +1,115 @@
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Interop;
+
+namespace AllyShell.UI;
+
+public partial class MainWindow
+{
+    internal bool GuideHomeEnabled { get; set; } = true;
+    private long _nextGuidePress;
+    private bool _homeBack, _homeStart;
+    private GameHomeWindow? _home;
+    private HwndSource? _homeSource;
+    private const int HomeHotKey = 0x414C;
+
+    private void SetExternalInput(bool suspended)
+    {
+        _externalInputSuspended = suspended;
+        _homeStart = _homeBack = false;
+        _nextGuidePress = 0;
+        if (!suspended)
+        {
+            _home?.Close();
+            if (_homeSource != null)
+            {
+                HomeNative.UnregisterHotKey(_homeSource.Handle, HomeHotKey);
+                _homeSource.RemoveHook(HomeHook);
+                _homeSource = null;
+            }
+            return;
+        }
+        // Ctrl + Alt + Home, no repeat. Leave existing system bindings alone.
+        if (_webBridge?.HomeAvailable == true && _homeSource == null && PresentationSource.FromVisual(this) is HwndSource source &&
+            HomeNative.RegisterHotKey(source.Handle, HomeHotKey, 0x4003, 0x24))
+        {
+            _homeSource = source;
+            source.AddHook(HomeHook);
+        }
+    }
+
+    private nint HomeHook(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
+    {
+        if (message == 0x0312 && wParam == HomeHotKey)
+        {
+            handled = true;
+            ToggleHome();
+        }
+        return 0;
+    }
+
+    private void HandleHomePad(string button)
+    {
+        if (button == "Guide")
+        {
+            // A virtual pad can report the same press slightly later.
+            var now = Environment.TickCount64;
+            if (!GuideHomeEnabled || now < _nextGuidePress) return;
+            _nextGuidePress = now + 250;
+            ToggleHome();
+            return;
+        }
+        if (button == "Back") _homeBack = true;
+        else if (button == "Start") _homeStart = true;
+        else { _home?.HandleButton(button); return; }
+        if (_homeBack && _homeStart) ToggleHome();
+    }
+
+    private void ToggleHome()
+    {
+        if (_home != null) { _home.ResumeGame(); return; }
+        var target = HomeNative.GetForegroundWindow();
+        if (target == 0 || HomeNative.GetWindowThreadProcessId(target, out var pid) == 0 ||
+            _webBridge?.IsHomeTarget(pid) != true) return;
+
+        var menu = _home = new GameHomeWindow();
+        menu.SourceInitialized += (_, _) =>
+        {
+            var monitor = new HomeNative.MonitorInfo { Size = Marshal.SizeOf<HomeNative.MonitorInfo>() };
+            if (HomeNative.GetMonitorInfo(HomeNative.MonitorFromWindow(target, 2), ref monitor))
+            {
+                var r = monitor.Bounds;
+                HomeNative.SetWindowPos(new WindowInteropHelper(menu).Handle, -1, r.Left, r.Top,
+                    r.Right - r.Left, r.Bottom - r.Top, 0x0010);
+            }
+        };
+        menu.Closed += (_, _) =>
+        {
+            _home = null;
+            // Never act on another foreground app or a reused window handle.
+            if (menu.Choice == HomeChoice.Dismiss || !_externalInputSuspended ||
+                HomeNative.GetWindowThreadProcessId(target, out var current) == 0 ||
+                current != pid || _webBridge?.IsHomeTarget(pid) != true) return;
+            HomeNative.SetForegroundWindow(target);
+            if (menu.Choice == HomeChoice.RequestExit)
+                HomeNative.PostMessage(target, 0x0010, 0, 0); // WM_CLOSE, let the game handle saves/prompts.
+        };
+        menu.Show();
+        menu.Activate();
+    }
+
+    private static class HomeNative
+    {
+        [StructLayout(LayoutKind.Sequential)] internal struct Rect { public int Left, Top, Right, Bottom; }
+        [StructLayout(LayoutKind.Sequential)] internal struct MonitorInfo { public int Size; public Rect Bounds, Work; public int Flags; }
+        [DllImport("user32.dll")] internal static extern bool RegisterHotKey(nint hwnd, int id, uint modifiers, uint key);
+        [DllImport("user32.dll")] internal static extern bool UnregisterHotKey(nint hwnd, int id);
+        [DllImport("user32.dll")] internal static extern nint GetForegroundWindow();
+        [DllImport("user32.dll")] internal static extern bool SetForegroundWindow(nint hwnd);
+        [DllImport("user32.dll")] internal static extern uint GetWindowThreadProcessId(nint hwnd, out int pid);
+        [DllImport("user32.dll")] internal static extern bool PostMessage(nint hwnd, uint message, nint w, nint l);
+        [DllImport("user32.dll")] internal static extern nint MonitorFromWindow(nint hwnd, uint flags);
+        [DllImport("user32.dll")] internal static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
+        [DllImport("user32.dll")] internal static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int width, int height, uint flags);
+    }
+}

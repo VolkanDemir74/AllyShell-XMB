@@ -105,6 +105,19 @@ body.ib-grow .ib-profile { transition: opacity .35s ease .35s, visibility 0s lin
 .ib-dt { display: inline-flex; align-items: center; justify-content: flex-end; gap: 0.6vw; min-width: 9.2vw; margin-left: auto;
   line-height: 1; transform: translateY(0.33vh); }
 .ib-date, .ib-time { font-size: 2.27vh; line-height: 1; }
+.infobox.has-battery .ib-box { width: calc(30.78vw + 13vh); }
+body.no-user .infobox.has-battery .ib-box { width: calc(21.4vw + 13vh); }
+.has-battery .ib-dt { white-space: nowrap; }
+.ib-power:not([hidden]) {
+  display: inline-flex; align-items: center; gap: .45vh; margin-right: .55vh;
+  font-size: 2.05vh; font-variant-numeric: tabular-nums;
+  filter: drop-shadow(.18vh .18vh .18vh rgba(0,0,0,.65));
+}
+.ib-power svg { width: 3.55vh; height: 1.8vh; transform: translateY(-.28vh); }
+.ib-power .ib-bolt, .ib-power .ib-plug { display: none; width: 1.35vh; height: 2.05vh; }
+.ib-power[data-state="charging"] { color: #98ffb2; }
+.ib-power[data-state="charging"] .ib-bolt, .ib-power[data-state="plugged"] .ib-plug { display: block; }
+.ib-power[data-state="low"] { color: #ff978a; }
 /* the date, time and friends' count: the system's text shadow (the
    notifications' one), down and to the right, as the captures (60C07EB1,
    BF84E470, B6D6E61C: darkest 2-4 px right and 2-4 px under the letters) */
@@ -131,6 +144,11 @@ body.ib-grow .ib-profile { transition: opacity .35s ease .35s, visibility 0s lin
 .bg-layer { position: absolute; inset: 0; background-size: cover; background-position: center;
   opacity: 0; transition: opacity 0.7s ease, transform .22s ease; z-index: -1; }
 .bg-layer.show { opacity: 1; }
+body.game-ambient #xmb > :not(.bg-layer), body.game-ambient #infobox {
+  animation: game-ambient-fade 850ms ease both;
+  pointer-events: none !important;
+}
+@keyframes game-ambient-fade { to { opacity: 0; } }
 
 /* the cross (categories, items, detail, anchor): positions come from the
    JS layout, matched to a real 1920x1080 XMB capture; no extra vertical shift. */
@@ -257,6 +275,74 @@ body.menu-open #infobox .ib-profile, body.booting #infobox .ib-profile { visibil
    click, then hides again after 3s of no mouse activity (managed in main.js).
    The mouse stays usable throughout. */
 body.hide-cursor, body.hide-cursor * { cursor: none !important; }
+
+/* Match the native HOME overlay's 1280 × 720 layout and selection colours. */
+.ally-update {
+  position: fixed; inset: 0; z-index: 100000; display: grid; align-items: center;
+  background: #0a1019b5; color: white; text-align: center; font-family: "Rodin", "Segoe UI", sans-serif;
+  --unit: min(.078125vw, .138889vh);
+}
+.ally-update header { position: absolute; top: 6.5%; left: 5.625%; font-size: calc(24 * var(--unit)); }
+.ally-update header img { height: 1.4em; vertical-align: middle; margin-right: .45em; }
+.ally-update > div { background: #050a1055; border-block: 1px solid #ffffff70; padding: calc(44 * var(--unit)) 4vw; }
+.ally-update h2 { font-size: calc(34 * var(--unit)); font-weight: normal; line-height: 1.4; }
+.ally-update p { font-size: calc(20 * var(--unit)); color: #d1dde9; margin-top: calc(12 * var(--unit)); }
+.ally-update nav:not(:empty) { display: flex; justify-content: center; gap: calc(24 * var(--unit)); margin-top: calc(37 * var(--unit)); }
+.ally-update button {
+  width: calc(270 * var(--unit)); height: calc(58 * var(--unit)); font: inherit; font-size: calc(27 * var(--unit));
+  color: white; background: transparent; border: 0; border-radius: calc(4 * var(--unit)); cursor: pointer;
+}
+.ally-update button.selected { background: #f6faffea; color: #112032; }
+/* The update page leaves the active XMB wave, theme and clock running. */
+body.updating-system #xmb > :not(.bg-layer) { visibility: hidden; }
+.ally-update.update-page {
+  display: block; background: transparent; color: var(--text); font-family: var(--ui-font);
+  font-size: calc(18 * var(--unit)); text-shadow: 0 2px 3px #000b, 0 0 5px #0006;
+}
+.update-page header {
+  inset: auto 0 83% 0; padding: 0 4.25vw .75vh; text-align: left;
+  font-size: calc(20 * var(--unit)); border-bottom: 1px solid #ffffff99;
+}
+.update-page > div {
+  position: absolute; top: 36.5%; left: 50%; transform: translateX(-50%);
+  background: transparent; border: 0; padding: 0; width: calc(690 * var(--unit)); text-align: left;
+}
+.update-page h2, .update-page p {
+  font: inherit; line-height: 1.42; margin: 0 0 0 7%; white-space: pre-line; color: inherit;
+}
+.ally-update.update-page footer { inset: 85% 0 auto; height: 15%; border-top: 1px solid #ffffff99; }
+.update-page nav:not(:empty) { position: absolute; top: 86%; left: 59%; margin: 0; }
+.update-page button.selected {
+  font-size: calc(18 * var(--unit)); width: auto; padding: 0 .7em; height: 4.5vh;
+  background: transparent; color: inherit; text-shadow: inherit;
+}
+.update-page button::before {
+  content: "B"; display: inline-grid; place-items: center; width: 1.1em; height: 1.1em;
+  border: .1em solid currentColor; border-radius: 50%; font: bold .85em "Segoe UI"; margin-right: .5em;
+}
+.update-page button:hover { text-shadow: 0 0 8px white; }
+.ally-update .update-meter {
+  width: 100%; margin: calc(31 * var(--unit)) auto 0; text-align: center; font-variant-numeric: tabular-nums;
+}
+.update-meter strong { display: block; font-weight: normal; width: 30%; margin: auto; }
+.update-meter span { float: right; font-size: .85em; opacity: .9; }
+.update-track {
+  height: calc(9 * var(--unit)); margin-bottom: calc(9 * var(--unit)); border-radius: 100px;
+  background: #14233199; box-shadow: 0 1px 3px #0009, inset 0 0 0 1px #ffffffaa;
+}
+.update-track i {
+  display: block; position: relative; overflow: hidden; border-radius: inherit; height: 100%;
+  width: var(--amount); transition: width .15s linear;
+  background: linear-gradient(#fff, #c6f6b3 40%, #78c971 70%, #cbf4bd);
+  box-shadow: 0 0 calc(5 * var(--unit)) #deffce99;
+}
+.update-track i::after {
+  content: ""; position: absolute; inset: 0; background: linear-gradient(105deg, transparent 35%, #fff 50%, transparent 65%);
+  animation: update-shine 2.2s ease-in-out infinite;
+}
+@keyframes update-shine { from { transform: translateX(-75%); } to { transform: translateX(75%); } }
+@media (prefers-reduced-motion: reduce) { .update-track i::after { animation: none; } }
+.ally-update footer { position: absolute; inset: auto 0 7%; white-space: pre; font: calc(21 * var(--unit)) "Segoe UI", sans-serif; }
 /* In the video player the pointer stays hidden the whole time. */
 /* on-screen keyboard keys are always clickable and show a pointer */
 .osk-k { cursor: pointer; pointer-events: auto; }
@@ -527,6 +613,8 @@ body.gm-sub .item-setval, .item.gm-open .item-setval, .item.gm-band .item-setval
 .folder-frame.folder-video .ff-thumb, .folder-frame.folder-video.ff-bd .ff-thumb { left: 19.7%; width: 60.5%; top: 20.8%; height: 60.7%; object-fit: contain; border-radius: 0; }
 .art-img, .preview-vid { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .preview-vid { z-index: 2; }
+.preview-vid.steam-clip { opacity: 0; transition: opacity .24s ease; pointer-events: none; }
+.preview-vid.steam-clip.ready { opacity: 1; }
 
 /* selected item detail (title + one-line subtitle). The title word glows. */
 .d-sub { font-size: var(--desc-size, 1.86vh); opacity: 0.82; margin-top: var(--desc-dy, -0.37vh); white-space: pre-line; max-width: 49.5vw; line-height: 1.32; }

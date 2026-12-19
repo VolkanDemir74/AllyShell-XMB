@@ -1362,6 +1362,7 @@ export class Xmb {
       case "menu_items_hidden": return this._menuItemsManager(true);
       case "system_desktop": return call("system_action", { action: "desktop" });
       case "system_minimize": return call("system_action", { action: "minimize" });
+      case "check_updates": return this.updates.check();
       case "system_sleep": return this._confirmSystemAction("Put Windows to sleep?", "sleep");
       case "system_restart": return this._confirmSystemAction("Restart Windows?", "restart");
       case "system_shutdown": return this._confirmSystemAction("Shut down Windows?", "shutdown");
@@ -1542,6 +1543,7 @@ export class Xmb {
     if (this._inGame && level < 2) level = 2;
     // Power Save Settings: off (a running game still stops everything)
     if (!this.settings?.behavior?.lowPowerMode && !this._inGame) level = 0;
+    if (this._inTray) level = 2;
     if (this._lowPower === level) return;
     this._lowPower = level;
     this.wave.setLowPower(level);
@@ -1621,6 +1623,9 @@ export class Xmb {
   // After 4 s without any action on one row, the other rows' titles fade out
   // (Photo, Music, Video, Game, Network and PSN). Any action brings them back.
   _armIdle() {
+    clearTimeout(this._ambientTimer);
+    this._ambientTimer = null;
+    document.body.classList.remove("game-ambient");
     clearTimeout(this._idleT);
     if (this.$items) this.$items.classList.remove("labels-idle");
     const col = this.columns && this.columns[this.selCat];
@@ -1630,6 +1635,15 @@ export class Xmb {
     // (Trophy Collection -- its games, a game's trophies -- and Account Management with all
     // its menus: the other names always stay)
     if (it.tgame || it.troph) return;
+    if (it.game?.background && this.settings?.behavior?.gameAmbient !== false) {
+      this._ambientTimer = setTimeout(() => {
+        const current = this._level();
+        if (current?.items[current.sel] !== it || this.overlay || this._inGame || this._launching ||
+            this._busy || this._actBusy || this._placing || document.hidden || !document.hasFocus() ||
+            !this._stillRevealed(it) || !this.$bg?.classList.contains("show") || !this._bgKeep?.naturalWidth) return;
+        document.body.classList.add("game-ambient");
+      }, 12000);
+    }
     if (this.levels.some((l, i) => i < this.levels.length - 1 && l.items[l.sel] && l.items[l.sel].acctMgmt)) return;
     this._idleT = setTimeout(() => {
       const l2 = this._level();
@@ -1638,7 +1652,9 @@ export class Xmb {
   }
 
   onInput(a) {
+    const waking = document.body.classList.contains("game-ambient");
     this._armIdle(); this._inputAt = performance.now();
+    if (waking) return;
     // while Preload All Songs is running, the menu is locked: no navigation,
     // no leaving, no other action until it finishes.
     if (this._preloadState === "loading" || this._busy || this._signingIn || this._launching) return;

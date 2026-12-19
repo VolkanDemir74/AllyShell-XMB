@@ -14,6 +14,7 @@ using AllyShell.Core.Library;
 using AllyShell.Core.Data;
 using AllyShell.Core.Integrations;
 using AllyShell.Core.Security;
+using AllyShell.UI.Updates;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
 using Microsoft.Win32;
@@ -28,17 +29,22 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
     private readonly string _profilePath = Path.Combine(AllyShellPaths.Root, "frontend-profile.json");
     private readonly string _settingsPath = Path.Combine(AllyShellPaths.Root, "frontend-settings.json");
     private readonly ConcurrentDictionary<string, string> _assets = new(StringComparer.OrdinalIgnoreCase);
-    private sealed record OnlineStream(Uri Url, Dictionary<string,string> Headers, string ContentType, string Format, DateTimeOffset ExpiresAt);
+    private sealed record OnlineStream(Uri Url, Dictionary<string,string> Headers, string ContentType, string Format, DateTimeOffset ExpiresAt, string MediaId);
     private sealed record ResolvedAudio(bool ok, string url, string mediaId, string format, string contentType, DateTimeOffset expiresAt);
     private readonly ConcurrentDictionary<string, OnlineStream> _onlineStreams = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, ResolvedAudio> _resolvedAudio = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, Lazy<Task<ResolvedAudio>>> _resolveInflight = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, ResolvedAudio> _resolvedAudio = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Lazy<Task<ResolvedAudio>>> _resolveInflight = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<long, SteamGridDbArtwork> _artworkResults = new();
     private readonly ConcurrentDictionary<long, string> _artworkTargets = new();
     private readonly GameSessionService _session = new();
+    private bool _previewHostMapped;
+    private readonly SteamMicrotrailers _previews = new(Path.Combine(AllyShellPaths.Root, "Cache", "SteamMicrotrailers"));
+    private CancellationTokenSource? _previewRequest;
     private readonly SteamGridDbService _steamGridDb = new();
     private readonly LibraryRepository _library = new();
     private readonly SemaphoreSlim _profileGate = new(1, 1);
+    private ReleasePackage? _offeredUpdate;
+    private CancellationTokenSource? _updateDownload;
     private readonly SemaphoreSlim _settingsGate = new(1, 1);
     private readonly object _logLock = new();
     private CancellationTokenSource? _launchCancellation;
@@ -47,6 +53,8 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
     private object _scrapeStatus = new { running = false };
     private readonly List<string> _musicScrapeErrors = [];
     public event Action<bool>? ExternalInputSuspensionChanged;
+    public bool HomeAvailable { get; private set; }
+    public bool IsHomeTarget(int pid) => HomeAvailable && _session.TracksProcess(pid);
 
     public string InitializeReleaseLog()
     {
@@ -56,7 +64,23 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         return _logPath;
     }
 
-    public void Attach() => webView.WebMessageReceived += OnWebMessageReceived;
+    public void Attach()
+    {
+        webView.WebMessageReceived += OnWebMessageReceived;
+        // WebView2 needs an existing directory before the first navigation.
+        // An unavailable optional media cache must never disable the XMB.
+        try
+        {
+            var folder = Directory.CreateDirectory(_previews.CacheDirectory);
+            webView.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                "allyshell.previews", folder.FullName, CoreWebView2HostResourceAccessKind.DenyCors);
+            _previewHostMapped = true;
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Steam icon previews unavailable: {ex.Message}");
+        }
+    }
 
     public bool TryResolveAsset(string requestUri, out string path)
     {
@@ -69,7 +93,31 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
     {
         var bufferingStarted=Stopwatch.GetTimestamp();
         if (!Uri.TryCreate(requestUri, UriKind.Absolute, out var uri) || uri.Host != "allyshell.stream" || !_onlineStreams.TryGetValue(uri.AbsolutePath.Trim('/'), out var source)) return (null, 404, "text/plain", null);
-        if (source.ExpiresAt <= DateTimeOffset.UtcNow) { _onlineStreams.TryRemove(uri.AbsolutePath.Trim('/'), out _); GameMusicLog("Stream request rejected reason=expired"); return (null, 410, "text/plain", null); }
+        var token = uri.AbsolutePath.Trim('/');
+        for (int attempt = 0; ; attempt++)
+        {
+            var result = source.ExpiresAt <= DateTimeOffset.UtcNow
+                ? (Data: (byte[]?)null, Status: 410, ContentType: "text/plain", ContentRange: (string?)null)
+                : await ReadAudioAsync(source, range, bufferingStarted);
+            if (result.Status is not (401 or 403 or 404 or 410)) return result;
+
+            // Other range requests may already have refreshed the same track.
+            _onlineStreams.TryRemove(new KeyValuePair<string, OnlineStream>(token, source));
+            if (_resolvedAudio.TryGetValue(source.MediaId, out var cached) &&
+                _onlineStreams.TryGetValue(new Uri(cached.url).AbsolutePath.Trim('/'), out var current) && current == source)
+                _onlineStreams.TryRemove(new Uri(cached.url).AbsolutePath.Trim('/'), out _);
+            if (attempt != 0 || (!string.IsNullOrEmpty(range) && !range.StartsWith("bytes=0-", StringComparison.OrdinalIgnoreCase)))
+                return result; // Never splice two encodings partway through a track.
+            GameMusicLog($"Refreshing rejected audio stream status={result.Status}");
+            var refreshed = await ResolveYtDlpAudioAsync(new JsonObject { ["mediaId"] = source.MediaId, ["retry"] = true });
+            if (!_onlineStreams.TryGetValue(new Uri(refreshed.url).AbsolutePath.Trim('/'), out source)) return result;
+            _onlineStreams[token] = source;
+        }
+    }
+
+    private async Task<(byte[]? Data, int Status, string ContentType, string? ContentRange)> ReadAudioAsync(
+        OnlineStream source, string? range, long bufferingStarted)
+    {
         using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(45) }; using var request = new HttpRequestMessage(HttpMethod.Get, source.Url);
         foreach (var header in source.Headers) if (!header.Key.Equals("Host", StringComparison.OrdinalIgnoreCase)) request.Headers.TryAddWithoutValidation(header.Key, header.Value);
         if (!string.IsNullOrWhiteSpace(range)) request.Headers.TryAddWithoutValidation("Range", range);
@@ -102,6 +150,9 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
             id = request["id"]?.GetValue<string>();
             var command = request["command"]?.GetValue<string>()
                 ?? throw new InvalidDataException("Missing command.");
+            if (command.StartsWith("update_", StringComparison.Ordinal) &&
+                new Uri(e.Source).GetLeftPart(UriPartial.Path) != "https://allyshell.local/index.html")
+                throw new UnauthorizedAccessException();
             var result = await DispatchAsync(command, request["args"] as JsonObject ?? new JsonObject());
             Reply(id, true, result, null);
         }
@@ -116,9 +167,38 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         switch (command)
         {
             case "app_info":
-                return new { name = "AllyShell", version = "0.1.0", contentRoot = AppContext.BaseDirectory };
+                return new { name = "AllyShell", version = GitHubUpdates.Current.ToString(), contentRoot = AppContext.BaseDirectory };
+            case "update_check":
+                _offeredUpdate = await GitHubUpdates.CheckAsync();
+                return _offeredUpdate is null ? null : new { version = _offeredUpdate.Version.ToString(), size = _offeredUpdate.Size };
+            case "update_install":
+                if (_updateDownload != null || _offeredUpdate is not { } package ||
+                    args["version"]?.GetValue<string>() != package.Version.ToString() || HomeAvailable)
+                    throw new InvalidOperationException("Update unavailable.");
+                using (var download = new CancellationTokenSource(TimeSpan.FromMinutes(15)))
+                {
+                    _updateDownload = download;
+                    try
+                    {
+                        var progress = new Progress<long>(bytes => _ = EmitAsync("update-progress", bytes));
+                        await UpdateInstaller.StartAsync(package, progress, CaptureUpdateThemeAsync, download.Token);
+                        ((MainWindow)window).AllowExit = true;
+                        ShutdownApplication();
+                    }
+                    finally { _updateDownload = null; }
+                }
+                return null;
+            case "update_cancel":
+                _updateDownload?.Cancel();
+                return null;
             case "page_alive":
                 return true;
+            case "battery_status":
+                return BatteryStatus.Read();
+            case "steam_microtrailer":
+                return await SteamPreviewAsync(args["appId"]?.GetValue<string>());
+            case "steam_preview_search":
+                return await SteamMicrotrailers.SearchAsync(args["term"]?.GetValue<string>() ?? "", CancellationToken.None);
             case "content_writable":
                 return new { ok = true, dir = Path.GetDirectoryName(_profilePath) };
             case "get_settings":
@@ -213,6 +293,9 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
             case "log_write":
                 await WriteLogAsync(args);
                 return null;
+            case "set_autostart":
+                App.SetAutoStart(args["enable"]?.GetValue<bool>() == true);
+                return null;
             case "set_fullscreen":
                 window.WindowState = args["fullscreen"]?.GetValue<bool>() == false
                     ? WindowState.Normal
@@ -226,13 +309,51 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         }
     }
 
+    // Keep the user's XMB background, clock and header visible while the
+    // WebView process closes. The frame is transferred in memory only.
+    private async Task<byte[]?> CaptureUpdateThemeAsync()
+    {
+        var core = webView.CoreWebView2;
+        if (core == null || !window.IsVisible) return null;
+        try
+        {
+            var hidden = await core.ExecuteScriptAsync("""
+                (() => {
+                  const panel = document.querySelector(".ally-update.update-page > div");
+                  if (!panel) return false;
+                  panel.style.visibility = "hidden";
+                  return true;
+                })()
+                """);
+            if (hidden != "true") return null;
+            await Task.Delay(80);
+            using var frame = new MemoryStream();
+            await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Jpeg, frame);
+            return frame.ToArray();
+        }
+        catch (Exception ex) { Debug.WriteLine(ex); return null; }
+        finally
+        {
+            await core.ExecuteScriptAsync("document.querySelector('.ally-update.update-page > div')?.style.removeProperty('visibility')");
+        }
+    }
+
+    private void ApplyInputSettings(JsonNode? input)
+    {
+        if (window is not MainWindow main) return;
+        main.SelectGamepad(input?["controllerId"]?.GetValue<string>());
+        main.GuideHomeEnabled = input?["guideHome"]?.GetValue<bool>() ?? true;
+    }
+
     private async Task<JsonNode> LoadFrontendSettingsAsync()
     {
         try
         {
             var settings = JsonNode.Parse(await File.ReadAllTextAsync(_settingsPath))!;
             var root = settings.AsObject();
-            (window as MainWindow)?.SelectGamepad(root["input"]?["controllerId"]?.GetValue<string>());
+            ApplyInputSettings(root["input"]);
+            (window as MainWindow)?.ApplyTraySettings(root);
+            if (root["behavior"] is JsonObject startup) startup["autostart"] = App.AutoStartEnabled;
             ApplySecretMask(root);
             if (root["singleBootAudioMigrated"]?.GetValue<bool>() != true)
             {
@@ -252,14 +373,14 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
                 ["gameMode"] = "app", ["gameSources"] = new JsonArray(),
                 ["behavior"] = new JsonObject
                 {
-                    ["fullscreen"] = true, ["autostart"] = false, ["bootAnimation"] = true,
+                    ["fullscreen"] = true, ["autostart"] = App.AutoStartEnabled, ["bootAnimation"] = true,
                     ["startupSound"] = true, ["bootSound"] = "coldboot",
                     ["keyboardMode"] = "disabled", ["virtualKeyboard"] = false,
                     ["volume"] = 100, ["musicVolume"] = 100, ["sfxVolume"] = 100
                 },
                 ["input"] = new JsonObject
                 {
-                    ["controller"] = true, ["controllerId"] = "auto", ["keyboard"] = true, ["mouse"] = true, ["deadzone"] = 0.5
+                    ["controller"] = true, ["controllerId"] = "auto", ["guideHome"] = true, ["keyboard"] = true, ["mouse"] = true, ["deadzone"] = 0.5
                 },
                 ["singleBootAudioMigrated"] = true,
                 ["graphics"] = new JsonObject
@@ -277,7 +398,8 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
     private async Task SaveFrontendSettingsAsync(JsonNode? data)
     {
         if (data is not JsonObject root) throw new InvalidDataException("Settings payload is missing.");
-        (window as MainWindow)?.SelectGamepad(root["input"]?["controllerId"]?.GetValue<string>());
+        ApplyInputSettings(root["input"]);
+        (window as MainWindow)?.ApplyTraySettings(root);
         if (root["scrape"] is JsonObject scrape)
         {
             var key = scrape["sgdbKey"]?.GetValue<string>() ?? scrape["steamGridDbPassword"]?.GetValue<string>() ?? "";
@@ -407,6 +529,22 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         }
     }
 
+    private async Task<string?> SteamPreviewAsync(string? id)
+    {
+        _previewRequest?.Cancel();
+        if (!_previewHostMapped || !uint.TryParse(id, out var appId) || appId == 0) return null;
+        using var request = new CancellationTokenSource();
+        _previewRequest = request;
+        try
+        {
+            var file = await _previews.GetAsync(appId, request.Token);
+            if (file == null || request.IsCancellationRequested) return null;
+            return $"https://allyshell.previews/{appId}.webm";
+        }
+        catch (OperationCanceledException) { return null; }
+        finally { if (_previewRequest == request) _previewRequest = null; }
+    }
+
     private async Task<object[]> ScanLibraryAsync()
     {
         var entries = await _library.LoadAsync();
@@ -428,7 +566,7 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         args = Array.Empty<string>(),
         icon = AssetUri(PreferredArtwork(game.AppId, "grid", suppress ? null : game.CoverPath)),
         background = AssetUri(PreferredArtwork(game.AppId, "hero", suppress ? null : game.BackgroundPath)),
-        preview = (string?)null, music = MusicPlaybackUri(entry), musicFallback = LocalMusicFallbackUri(entry), musicProvider = entry?.MusicProvider, musicMediaId = entry?.MusicMediaId, musicTitle = entry?.MusicTrackTitle, trophy = (string?)null,
+        preview = AssetUri(entry?.Artwork.PreviewVideo.Path), music = MusicPlaybackUri(entry), musicFallback = LocalMusicFallbackUri(entry), musicProvider = entry?.MusicProvider, musicMediaId = entry?.MusicMediaId, musicTitle = entry?.MusicTrackTitle, trophy = (string?)null,
         copy = 0, artStamp = game.CoverPath is { } cover && File.Exists(cover) ? File.GetLastWriteTimeUtc(cover).Ticks.ToString() : ""
         , isFavorite = entry?.IsFavorite == true, isPinned = entry?.IsPinned == true,
         lastPlayedAt = played?.LastPlayed, totalSeconds = played?.TotalSeconds ?? 0
@@ -538,7 +676,7 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         if (item.Kind is ShortcutKind.WebUrl or ShortcutKind.ChromeApp)
             return OpenWebApp(new JsonObject { ["url"] = item.Target });
         _launchCancellation?.Cancel(); _launchCancellation = new CancellationTokenSource();
-        _ = TrackGameAsync(item, _launchCancellation.Token);
+        _ = TrackGameAsync(item, _launchCancellation.Token, IsGameCategory(item.Category));
         return new { ok = true };
     }
 
@@ -697,23 +835,47 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         }
         return output.GroupBy(x => ((dynamic)x).mediaId).Select(x=>x.OrderByDescending(v=>(int)((dynamic)v).score).First()).Take(12).ToArray();
     }
-    private async Task<object> ResolveYtDlpAudioAsync(JsonObject args)
+    private async Task<ResolvedAudio> ResolveYtDlpAudioAsync(JsonObject args)
     {
         var id=args["mediaId"]?.GetValue<string>()?.Trim()??""; if(id.Length==0||!File.Exists(YtDlpPath)) throw new InvalidDataException("A yt-dlp media ID is required.");
-        if (_resolvedAudio.TryGetValue(id, out var cached) && cached.expiresAt > DateTimeOffset.UtcNow.AddSeconds(30)) { GameMusicLog($"Resolver cache hit mediaId={id} remainingMs={(cached.expiresAt-DateTimeOffset.UtcNow).TotalMilliseconds:F0}"); return cached; }
-        _resolvedAudio.TryRemove(id, out _);
-        var lazy=_resolveInflight.GetOrAdd(id,key=>new Lazy<Task<ResolvedAudio>>(()=>ResolveYtDlpAudioCoreAsync(key),LazyThreadSafetyMode.ExecutionAndPublication));
+        if (_resolvedAudio.TryGetValue(id, out var cached))
+        {
+            var token = new Uri(cached.url).AbsolutePath.Trim('/');
+            if (cached.expiresAt > DateTimeOffset.UtcNow.AddSeconds(30) && _onlineStreams.ContainsKey(token)) return cached;
+            _resolvedAudio.TryRemove(new KeyValuePair<string, ResolvedAudio>(id, cached));
+            _onlineStreams.TryRemove(token, out _);
+        }
+        var retry = args["retry"]?.GetValue<bool>() == true;
+        var lazy=_resolveInflight.GetOrAdd(id,key=>new Lazy<Task<ResolvedAudio>>(()=>ResolveYtDlpAudioCoreAsync(key, retry),LazyThreadSafetyMode.ExecutionAndPublication));
         if (lazy.IsValueCreated) GameMusicLog($"Resolver joined in-flight mediaId={id}");
         try { var resolved=await lazy.Value; _resolvedAudio[id]=resolved; return resolved; }
-        finally { _resolveInflight.TryRemove(id,out _); }
+        finally { _resolveInflight.TryRemove(new KeyValuePair<string, Lazy<Task<ResolvedAudio>>>(id, lazy)); }
     }
 
-    private async Task<ResolvedAudio> ResolveYtDlpAudioCoreAsync(string id)
+    private async Task<ResolvedAudio> ResolveYtDlpAudioCoreAsync(string id, bool retry)
     {
         var resolveStarted=Stopwatch.GetTimestamp();
         GameMusicLog($"Resolver invoked provider=yt-dlp mediaId={id}");
-        var psi=new ProcessStartInfo(YtDlpPath,$"https://www.youtube.com/watch?v={QuoteProcess(id)} --format bestaudio --dump-single-json --no-warnings --no-playlist --socket-timeout 15 --retries 1"){RedirectStandardOutput=true,RedirectStandardError=true,UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=AppContext.BaseDirectory};using var p=Process.Start(psi)??throw new InvalidOperationException("Unable to start yt-dlp.");GameMusicLog("Resolver process started");var errorTask=p.StandardError.ReadToEndAsync();var json=await p.StandardOutput.ReadToEndAsync();var error=await errorTask;await p.WaitForExitAsync();GameMusicLog($"Resolver exit code={p.ExitCode}");if(p.ExitCode!=0){GameMusicLog($"Resolver error={error.Trim()}");throw new InvalidOperationException($"yt-dlp failed: {error.Trim()}");}
-        using var doc=JsonDocument.Parse(json);var root=doc.RootElement;var rawUrl=root.TryGetProperty("url",out var urlNode)?urlNode.GetString():null;if(!Uri.TryCreate(rawUrl,UriKind.Absolute,out var streamUri)){GameMusicLog("Resolver error=invalid stream URL");throw new InvalidOperationException("yt-dlp returned no playable audio stream.");}var format=root.TryGetProperty("format",out var formatNode)?formatNode.GetString()??"unknown":"unknown";var ext=root.TryGetProperty("ext",out var extNode)?extNode.GetString()??"":"";var contentType=ext switch{"m4a"=>"audio/mp4","mp3"=>"audio/mpeg","webm"=>"audio/webm","opus"=>"audio/ogg",_=>"application/octet-stream"};var headers=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);if(root.TryGetProperty("http_headers",out var headerNode))foreach(var property in headerNode.EnumerateObject())if(property.Value.ValueKind==JsonValueKind.String)headers[property.Name]=property.Value.GetString()!;var expiresAt=DateTimeOffset.UtcNow.AddMinutes(10);var expireValue=System.Web.HttpUtility.ParseQueryString(streamUri.Query)["expire"];if(long.TryParse(expireValue,out var unixExpire))expiresAt=DateTimeOffset.FromUnixTimeSeconds(unixExpire).AddMinutes(-1);var token=Guid.NewGuid().ToString("N");_onlineStreams[token]=new OnlineStream(streamUri,headers,contentType,format,expiresAt);var elapsed=Stopwatch.GetElapsedTime(resolveStarted).TotalMilliseconds;GameMusicLog($"Stream resolved format={format} mediaType={contentType} headers={string.Join(',',headers.Keys)} resolveMs={elapsed:F0} expiresAt={expiresAt:O}");GameMusicLog("Resolver response created properties=ok,url,mediaId,format,contentType,expiresAt urlPresent=true");return new ResolvedAudio(true,$"https://allyshell.stream/{token}",id,format,contentType,expiresAt);
+        var selector = retry ? "bestaudio[ext=m4a]/bestaudio" : "bestaudio";
+        var psi = new ProcessStartInfo(YtDlpPath)
+        {
+            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
+            CreateNoWindow = true, WorkingDirectory = AppContext.BaseDirectory
+        };
+        foreach (var arg in new[] { "--ignore-config", "--format", selector, "--check-formats", "--dump-single-json",
+            "--no-warnings", "--no-playlist", "--socket-timeout", "15", "--retries", "1",
+            "https://www.youtube.com/watch?v=" + Uri.EscapeDataString(id) }) psi.ArgumentList.Add(arg);
+        using var p = Process.Start(psi) ?? throw new InvalidOperationException("Unable to start yt-dlp.");
+        var errorTask = p.StandardError.ReadToEndAsync();
+        var json = await p.StandardOutput.ReadToEndAsync();
+        await errorTask;
+        await p.WaitForExitAsync();
+        if (p.ExitCode != 0)
+        {
+            GameMusicLog($"No playable audio stream, resolver exit code={p.ExitCode}");
+            throw new InvalidOperationException("Unable to load this online theme.");
+        }
+        using var doc=JsonDocument.Parse(json);var root=doc.RootElement;var rawUrl=root.TryGetProperty("url",out var urlNode)?urlNode.GetString():null;if(!Uri.TryCreate(rawUrl,UriKind.Absolute,out var streamUri)){GameMusicLog("Resolver error=invalid stream URL");throw new InvalidOperationException("yt-dlp returned no playable audio stream.");}var format=root.TryGetProperty("format",out var formatNode)?formatNode.GetString()??"unknown":"unknown";var ext=root.TryGetProperty("ext",out var extNode)?extNode.GetString()??"":"";var contentType=ext switch{"m4a"=>"audio/mp4","mp3"=>"audio/mpeg","webm"=>"audio/webm","opus"=>"audio/ogg",_=>"application/octet-stream"};var headers=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);if(root.TryGetProperty("http_headers",out var headerNode))foreach(var property in headerNode.EnumerateObject())if(property.Value.ValueKind==JsonValueKind.String)headers[property.Name]=property.Value.GetString()!;var expiresAt=DateTimeOffset.UtcNow.AddMinutes(10);var expireValue=System.Web.HttpUtility.ParseQueryString(streamUri.Query)["expire"];if(long.TryParse(expireValue,out var unixExpire))expiresAt=DateTimeOffset.FromUnixTimeSeconds(unixExpire).AddMinutes(-1);var token=Guid.NewGuid().ToString("N");_onlineStreams[token]=new OnlineStream(streamUri,headers,contentType,format,expiresAt,id);var elapsed=Stopwatch.GetElapsedTime(resolveStarted).TotalMilliseconds;GameMusicLog($"Stream resolved format={format} mediaType={contentType} headers={string.Join(',',headers.Keys)} resolveMs={elapsed:F0} expiresAt={expiresAt:O}");GameMusicLog("Resolver response created properties=ok,url,mediaId,format,contentType,expiresAt urlPresent=true");return new ResolvedAudio(true,$"https://allyshell.stream/{token}",id,format,contentType,expiresAt);
     }
     private static string QuoteProcess(string value) => $"\"{value.Replace("\"", "\\\"")}\"";
     private void GameMusicLog(string message)
@@ -879,7 +1041,7 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
     private void ShutdownApplication()
     {
         _scrapeCancellation?.Cancel(); _launchCancellation?.Cancel(); SetExternalSuspended(true);
-        window.Dispatcher.BeginInvoke(async () => { try { await EmitAsync("app-shutdown", new { }); } catch { } try { webView.Dispose(); } catch { } try { window.Close(); } catch { } Application.Current.Shutdown(); });
+        window.Dispatcher.BeginInvoke(async () => { try { await EmitAsync("app-shutdown", new { }); } catch { } try { webView.Dispose(); } catch { } Application.Current.Shutdown(); });
     }
 
     private async Task<object> ScrapeGameAsync(JsonObject args)
@@ -1024,12 +1186,13 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         };
         _launchCancellation?.Cancel();
         _launchCancellation = new CancellationTokenSource();
-        _ = TrackGameAsync(entry, _launchCancellation.Token);
+        _ = TrackGameAsync(entry, _launchCancellation.Token, args["program"]?.GetValue<bool>() != true);
         return new { ok = true };
     }
 
-    private async Task TrackGameAsync(LibraryEntry entry, CancellationToken token)
+    private async Task TrackGameAsync(LibraryEntry entry, CancellationToken token, bool game)
     {
+        HomeAvailable = game;
         SetExternalSuspended(true);
         await EmitAsync("external-state", new { running = true });
         var ok = false;
@@ -1037,6 +1200,7 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         catch (Exception ex) { Debug.WriteLine($"Game session failed: {ex.Message}"); }
         finally
         {
+            HomeAvailable = false;
             try { await RestoreWindowAsync(); } catch (Exception ex) { Debug.WriteLine($"Window restore failed: {ex.Message}"); SetExternalSuspended(false); }
             await EmitAsync("game-exited", new { ok });
         }

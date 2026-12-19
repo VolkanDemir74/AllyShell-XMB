@@ -16,6 +16,15 @@ The project is primarily developed for handheld Windows PCs such as the ASUS ROG
 - Per-game music assignment, manual media URLs and local audio files
 - Full-screen external game lifecycle and return-to-XMB handling
 - Self-contained `win-x64` publishing and a standalone installer project
+- Controller-friendly GitHub release checks and in-place updates
+
+## Updates
+
+Download [AllyShell-win-x64.zip](https://github.com/VolkanDemir74/AllyShell-XMB/releases/latest/download/AllyShell-win-x64.zip), extract it into a writable folder and run `AllyShell.UI.exe`. Builds predating the updater require this first manual install.
+
+After the intro AllyShell checks GitHub for the latest stable release. A failed background check stays silent. To check manually, open **Settings → Yazılım Hakkında → Güncellemeleri Kontrol Et**. Choose **Güncelle** with left/right and A, or press B to defer. You can cancel while downloading. The package is checked against the GitHub asset size and SHA-256 digest, then installed after AllyShell closes. AllyShell restarts automatically. Keep the device powered on until it returns.
+
+For each release, raise the three-part version in `AllyShell.UI.csproj`, tag the same source as `vX.Y.Z`, and attach the complete self-contained publish as `AllyShell-win-x64.zip` with the executable at the archive root. Run `dotnet run --project tests/UpdateChecks -c Release -- artifacts/AllyShell-win-x64.zip X.Y.Z` to check the package before publishing.
 
 ## Game theme music
 
@@ -27,7 +36,7 @@ Local audio files are supported directly. The optional online provider uses `yt-
 
 - Windows 10 or Windows 11, 64-bit
 - Microsoft Edge WebView2 Runtime
-- Internet access only for optional online artwork/music features
+- Internet access for GitHub updates and optional online artwork/music features
 - API credentials entered by the user for services that require them, such as SteamGridDB or RAWG
 
 The self-contained Release publish includes the .NET runtime. Secrets and user data are stored outside the application package and are not committed to this repository.

@@ -9,6 +9,9 @@ public sealed class PlaytimeRecord { public string EntryId { get; set; }=""; pub
 public sealed class GameSessionService
 {
     public GameSessionState State { get; private set; }
+    private List<Process>? _tracked;
+    public bool TracksProcess(int id) =>
+        State == GameSessionState.Running && _tracked?.Any(p => p.Id == id && !p.HasExited) == true;
     public event Action<GameSessionState>? StateChanged;
     public TimeSpan LaunchTimeout { get; set; }=TimeSpan.FromSeconds(60);
     public async Task<bool> LaunchAndTrackAsync(LibraryEntry entry,CancellationToken token)
@@ -20,6 +23,7 @@ public sealed class GameSessionService
             Process.Start(new ProcessStartInfo(entry.Target){Arguments=entry.Arguments??"",WorkingDirectory=entry.WorkingDirectory??"",UseShellExecute=true});
             var tracked=await WaitForGameProcessesAsync(entry,before,token);
             if(tracked.Count==0){SetState(GameSessionState.Failed);return false;}
+            _tracked = tracked;
             SetState(GameSessionState.Running); await SaveSessionStartedAsync(entry.Id);
             while(!token.IsCancellationRequested)
             {
@@ -31,6 +35,7 @@ public sealed class GameSessionService
         }
         catch(OperationCanceledException){SetState(GameSessionState.Returning);SetState(GameSessionState.Idle);return false;}
         catch{SetState(GameSessionState.Failed);return false;}
+        finally { _tracked = null; }
     }
     private async Task<List<Process>> WaitForGameProcessesAsync(LibraryEntry entry,HashSet<int> before,CancellationToken token)
     {

@@ -1,0 +1,45 @@
+<Window x:Class="AllyShell.UI.Updates.InstallWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="AllyShell" WindowStyle="None" ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen" WindowState="Maximized" Background="#101720"
+        FontFamily="{DynamicResource AllyShellFont}" Foreground="White">
+  <Grid>
+    <Grid x:Name="FallbackHeader">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="17*"/><RowDefinition Height="68*"/><RowDefinition Height="15*"/>
+      </Grid.RowDefinitions>
+      <TextBlock VerticalAlignment="Bottom" Margin="48,0,0,8" Text="Sistem Güncellemesi" FontSize="20"/>
+      <Border Grid.Row="1" BorderBrush="#99FFFFFF" BorderThickness="0,1"/>
+    </Grid>
+    <Viewbox>
+      <Grid Width="1280" Height="720">
+        <StackPanel Width="690" VerticalAlignment="Top" Margin="0,263,0,0">
+          <StackPanel Margin="48,0,0,31" TextElement.FontSize="18">
+            <StackPanel.Effect><DropShadowEffect ShadowDepth="1" BlurRadius="4" Opacity=".85"/></StackPanel.Effect>
+            <TextBlock x:Name="TitleLabel" Text="Güncelleme kuruluyor…" Height="26"/>
+            <TextBlock Text="Cihazınızı kapatmayın." Height="26"/>
+            <TextBlock Text="İşlem bitince AllyShell otomatik olarak yeniden başlayacak." Height="26"/>
+          </StackPanel>
+          <Grid Height="9">
+            <Border Background="#99142331" CornerRadius="5" BorderThickness="1" BorderBrush="#AAFFFFFF"/>
+            <Border x:Name="FillBar" Width="0" HorizontalAlignment="Left" CornerRadius="5">
+              <Border.Background>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                  <GradientStop Color="White" Offset="0"/>
+                  <GradientStop Color="#C6F6B3" Offset=".4"/>
+                  <GradientStop Color="#78C971" Offset=".7"/>
+                  <GradientStop Color="#CBF4BD" Offset="1"/>
+                </LinearGradientBrush>
+              </Border.Background>
+              <Border.Effect><DropShadowEffect BlurRadius="5" ShadowDepth="0" Color="#DEFFCE"/></Border.Effect>
+            </Border>
+          </Grid>
+          <TextBlock x:Name="Percent" HorizontalAlignment="Center" Text="%0" FontSize="18" Margin="0,9,0,0">
+            <TextBlock.Effect><DropShadowEffect ShadowDepth="1" BlurRadius="4"/></TextBlock.Effect>
+          </TextBlock>
+        </StackPanel>
+      </Grid>
+    </Viewbox>
+  </Grid>
+</Window>

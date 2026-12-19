@@ -41,7 +41,8 @@ public sealed partial class XInputGamepad
     private SonyDevice[] _sonyDevices = [];
     private long _nextScan;
     private static readonly Buttons[] SonyLayout =
-        [Buttons.X, Buttons.A, Buttons.B, Buttons.Y, Buttons.LB, Buttons.RB, Buttons.LT, Buttons.RT, Buttons.Back, Buttons.Start];
+        [Buttons.X, Buttons.A, Buttons.B, Buttons.Y, Buttons.LB, Buttons.RB, Buttons.LT, Buttons.RT, Buttons.Back, Buttons.Start,
+         0, 0, Buttons.Guide]; // L3, R3, PS
     private const Buttons Directions = Buttons.DPadUp | Buttons.DPadDown | Buttons.DPadLeft | Buttons.DPadRight;
 
     private bool HasDirectReader(ushort product)

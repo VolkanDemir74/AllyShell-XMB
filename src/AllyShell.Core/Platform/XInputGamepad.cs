@@ -6,8 +6,23 @@ public sealed partial class XInputGamepad
     private const uint MaxControllers = 4;
     private const ushort SonyVendorId = 0x054c;
     [DllImport("xinput1_4.dll", EntryPoint="XInputGetState")] private static extern uint GetState(uint index, out State state);
-    [StructLayout(LayoutKind.Sequential)] private struct State { public uint Packet; public Buttons Buttons; public byte LT, RT; public short LX, LY, RX, RY; }
-    [Flags] private enum Buttons : ushort { DPadUp=1, DPadDown=2, DPadLeft=4, DPadRight=8, Start=16, Back=32, A=4096, B=8192, X=16384, Y=32768, LB=256, RB=512, LT=1024, RT=2048 }
+    [StructLayout(LayoutKind.Sequential)] private struct State { public uint Packet; public ushort RawButtons; public byte LT, RT; public short LX, LY, RX, RY; }
+    [Flags] private enum Buttons : uint { DPadUp=1, DPadDown=2, DPadLeft=4, DPadRight=8, Start=16, Back=32, A=4096, B=8192, X=16384, Y=32768, LB=256, RB=512, Guide=0x0400, LT=1<<16, RT=1<<17 }
+    private static readonly Buttons[] ButtonValues = Enum.GetValues<Buttons>();
+    // XInputGetStateEx includes Guide. Fall back on runtimes without ordinal 100.
+    [DllImport("xinput1_4.dll", EntryPoint="#100", ExactSpelling=true)]
+    private static extern uint GetStateEx(uint index, out State state);
+    private bool _extendedAvailable = true;
+    private uint ReadState(uint index, out State state)
+    {
+        if (_extendedAvailable)
+        {
+            try { return GetStateEx(index, out state); }
+            catch (EntryPointNotFoundException) { _extendedAvailable = false; }
+        }
+        return GetState(index, out state);
+    }
+
     public event Action<string>? ButtonPressed;
     public event Action<string>? ButtonReleased;
     public event Action<string>? ButtonRepeated;
@@ -15,6 +30,7 @@ public sealed partial class XInputGamepad
     private (double X, double Y) _stick;
     public event Action<string>? Diagnostic;
     private bool _rawErrorReported;
+    public volatile bool BackgroundMode;
     private Buttons _last;
     private string _selectedControllerId = "auto";
     private readonly Dictionary<Buttons, (long Started, long Next)> _repeat = [];
@@ -51,12 +67,14 @@ public sealed partial class XInputGamepad
         var clock = System.Diagnostics.Stopwatch.StartNew();
         // An already held confirm button is not a new press, even if the
         // initial library load finished after the intro.
-        _last = ReadButtons() & Buttons.A;
+        _last = ReadButtons() & (Buttons.A | Buttons.Guide);
         while (!token.IsCancellationRequested)
         {
+            var background = BackgroundMode;
             var now = ReadButtons();
-            if (_stick != default) RightStickMoved?.Invoke(_stick.X, _stick.Y);
-            foreach (var b in Enum.GetValues<Buttons>()) if (b != 0)
+            if (background) now &= Buttons.Guide;
+            if (!background && _stick != default) RightStickMoved?.Invoke(_stick.X, _stick.Y);
+            foreach (var b in ButtonValues) if (b != 0)
             {
                 if (now.HasFlag(b) && !_last.HasFlag(b))
                 {
@@ -75,7 +93,7 @@ public sealed partial class XInputGamepad
                 }
             }
             _last = now;
-            await Task.Delay(12, token).ConfigureAwait(false);
+            await Task.Delay(background ? 60 : 12, token).ConfigureAwait(false);
         }
     }
 
@@ -92,10 +110,10 @@ public sealed partial class XInputGamepad
         if (selected == "auto")
         {
             for (uint index = 0; index < MaxControllers; index++)
-                if (GetState(index, out var state) == 0)
+                if (ReadState(index, out var state) == 0)
                     buttons |= ReadXInput(state);
         }
-        else if (selected.StartsWith("xinput:", StringComparison.Ordinal) && uint.TryParse(selected.AsSpan(7), out var index) && index < MaxControllers && GetState(index, out var state) == 0)
+        else if (selected.StartsWith("xinput:", StringComparison.Ordinal) && uint.TryParse(selected.AsSpan(7), out var index) && index < MaxControllers && ReadState(index, out var state) == 0)
         {
             buttons |= ReadXInput(state);
         }
@@ -108,7 +126,7 @@ public sealed partial class XInputGamepad
 
     private Buttons ReadXInput(State state)
     {
-        var buttons = state.Buttons;
+        var buttons = (Buttons)state.RawButtons;
         if (RightStickMoved is null) return buttons;
         TrackStick(state.RX / 32768d, -state.RY / 32768d);
         // Separate press and release thresholds keep a held trigger from clicking twice.
