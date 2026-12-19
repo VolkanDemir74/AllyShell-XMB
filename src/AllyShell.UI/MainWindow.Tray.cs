@@ -18,6 +18,8 @@ public partial class MainWindow
     private Forms.NotifyIcon? _tray;
     private bool _inTray, _startMinimized;
     private bool _closeToTray = true, _guideShell = true;
+    private bool _armouryHome = true;
+    private ArmouryButtons? _armouryButtons;
     internal bool AllowExit { get; set; }
 
     internal void ApplyTraySettings(JsonObject root)
@@ -25,6 +27,8 @@ public partial class MainWindow
         _startMinimized = root["behavior"]?["startMinimized"]?.GetValue<bool>() ?? false;
         _closeToTray = root["behavior"]?["closeToTray"]?.GetValue<bool>() ?? true;
         _guideShell = root["input"]?["guideShell"]?.GetValue<bool>() ?? true;
+        _armouryHome = root["input"]?["armouryHome"]?.GetValue<bool>() ?? true;
+        _armouryButtons?.Enable(_armouryHome);
     }
 
     internal void InitializeTray(bool forceTray, bool afterUpdate = false)
@@ -49,6 +53,10 @@ public partial class MainWindow
         };
         _tray.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) ShowShell(); };
         _inTray = forceTray || (_startMinimized && !afterUpdate);
+        _armouryButtons = new ArmouryButtons(
+            () => Dispatcher.InvokeAsync(() => { if (_armouryHome) ArmouryHome(); }),
+            message => _webBridge?.LogGamepad(message));
+        _armouryButtons.Enable(_armouryHome);
         StartController();
         _pad!.BackgroundMode = _inTray;
         StateChanged += (_, _) =>
@@ -184,9 +192,16 @@ public partial class MainWindow
         base.OnClosing(e);
     }
 
+    internal void StopArmouryButtons()
+    {
+        _armouryButtons?.Dispose();
+        _armouryButtons = null;
+    }
+
     private void DisposeTray()
     {
         AllowExit = true;
+        StopArmouryButtons();
         if (_tray == null) return;
         _tray.Visible = false;
         _tray.ContextMenuStrip?.Dispose();

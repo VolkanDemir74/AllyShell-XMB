@@ -30,9 +30,16 @@ public partial class App
         else if (AutoStartEnabled) key.DeleteValue("AllyShell", false);
     }
 
-    protected override void OnStartup(StartupEventArgs e)
+    protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if (e.Args.FirstOrDefault() == ArmouryButtons.WorkerArg)
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            await Task.Run(() => ArmouryButtons.Run(e.Args));
+            Shutdown();
+            return;
+        }
         if (Updates.UpdateInstaller.HandleStartup(e.Args))
         {
             Shutdown();
@@ -55,6 +62,7 @@ public partial class App
 
     protected override void OnExit(ExitEventArgs e)
     {
+        (MainWindow as MainWindow)?.StopArmouryButtons();
         _listener?.Unregister(null);
         _show?.Dispose();
         base.OnExit(e);

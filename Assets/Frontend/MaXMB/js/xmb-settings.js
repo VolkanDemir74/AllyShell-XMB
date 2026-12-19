@@ -224,10 +224,12 @@ export const SettingsMethods = {
     drills["Gamepad and Key Bindings"] = [
       { kind: "action", act: "gamepad_select", title: "Controller Selection", icon: SI,
         sub: "Choose a controller. For DualShock 4 or DualSense, choose Direct to use it without Steam Input." },
+      ...(this.appInfo?.armouryButtons ? [{ kind: "setting", ctl: "armouryhome", title: "ROG Ally - Armoury Crate Button as HOME", icon: SI,
+        sub: "Use the Armoury Crate button for HOME while AllyShell runs. Turn off to restore ASUS controls." }] : []),
       { kind: "setting", ctl: "guideshell", title: "PS / Xbox Button - Show AllyShell", icon: SI,
-        sub: "Bring AllyShell back from the tray or an app. On ROG Ally, press View + Menu together." },
+        sub: "Bring AllyShell back from the tray or an app." },
       { kind: "setting", ctl: "guidehome", title: "PS / Xbox Button - HOME Menu", icon: SI,
-        sub: "Open HOME during games. View + Menu (Back + Start) works even when the PS / Xbox button is disabled." },
+        sub: "Open HOME during games and in browser apps." },
       { kind: "setting", ctl: "vkb", title: "On-Screen Keyboard", icon: SI },
       { kind: "action", act: "keybinds", title: "Change Keybinds", icon: SI },
     ];
@@ -586,6 +588,7 @@ export const SettingsMethods = {
       case "stillwaves": return s?.behavior?.stillWaves ? "On" : "Off";
       case "menublur": return MENU_BLUR.find((m) => m[0] === menuBlurOf(s?.behavior))[1];
       case "lowpower": return s?.behavior?.lowPowerMode ? "On" : "Off";
+      case "armouryhome": return s?.input?.armouryHome === false ? "Off" : "On";
       case "guidehome": return s?.input?.guideHome === false ? "Off" : "On";
       case "vkb": return ({ xmb: "XMB On-Screen Keyboard", windows: "Windows Touch Keyboard", disabled: "Physical Keyboard Only" })[s?.behavior?.keyboardMode || "disabled"];
       case "iconstyle": return Object.fromEntries(ICON_STYLES)[this._iconStyle()];
@@ -672,6 +675,11 @@ export const SettingsMethods = {
       case "themefolders": u.theme.themeFolders = !u.theme.themeFolders; this._persistUser(); this._runLocked("theme", "Please wait...", () => this._applyThemes(true).catch((e) => console.warn("theme", e))); break;
       case "lowpower": s.behavior.lowPowerMode = !s.behavior.lowPowerMode; this._persistSettings();
         { const lvl = this._inGame ? 2 : (document.hasFocus() ? 0 : 1); this._lowPower = -1; this.setLowPower(lvl); } break;
+      case "armouryhome":
+        s.input ??= {};
+        s.input.armouryHome = s.input.armouryHome === false;
+        this._persistSettings();
+        break;
       case "guidehome":
         s.input ??= {};
         s.input.guideHome = s.input.guideHome === false;

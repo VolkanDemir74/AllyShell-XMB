@@ -97,14 +97,7 @@ public sealed partial class XInputGamepad
         }
     }
 
-    // View + Menu substitutes for Guide on handhelds without a dedicated
-    // system button. Keep the two physical buttons latched until release so
-    // waking from the tray doesn't deliver Start or Back to the XMB.
-    private static Buttons BackgroundButtons(Buttons buttons)
-    {
-        const Buttons chord = Buttons.Back | Buttons.Start;
-        return (buttons & chord) == chord ? chord | Buttons.Guide : buttons & (chord | Buttons.Guide);
-    }
+    private static Buttons BackgroundButtons(Buttons buttons) => buttons & Buttons.Guide;
 
     // Steam Input exposes a DualShock 4 as a virtual XInput controller. It is
     // not guaranteed to occupy slot zero (the handheld's embedded controller

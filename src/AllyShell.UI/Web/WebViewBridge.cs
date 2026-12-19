@@ -53,6 +53,8 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
     private bool _launchPending;
     private string? _activeGameId;
     private ProgramReturn? _program;
+    internal bool WebAppActive => _program?.IsWebApp == true;
+    internal bool IsWebAppWindow(nint hwnd, int pid) => _program?.OwnsWindow(hwnd, pid) == true;
     internal bool ReturnFromProgram()
     {
         if (_program is not { } program) return false;
@@ -178,7 +180,8 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         switch (command)
         {
             case "app_info":
-                return new { name = "AllyShell", version = GitHubUpdates.Current.ToString(), contentRoot = AppContext.BaseDirectory };
+                return new { name = "AllyShell", version = GitHubUpdates.Current.ToString(), contentRoot = AppContext.BaseDirectory,
+                    armouryButtons = ArmouryButtons.Supported };
             case "update_check":
                 _offeredUpdate = await GitHubUpdates.CheckAsync();
                 return _offeredUpdate is null ? null : new { version = _offeredUpdate.Version.ToString(), size = _offeredUpdate.Size };
@@ -1372,7 +1375,7 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
     {
         if (_program != null || _launchCancellation != null || window is MainWindow shell && !shell.CanLaunchFromShell)
             return new { ok = false, error = "Another session is active." };
-        var program = new ProgramReturn(window);
+        var program = new ProgramReturn(window, webApp ? item.Target : null);
         try
         {
             // Shell shortcuts and Chromium can hand off to an existing process.

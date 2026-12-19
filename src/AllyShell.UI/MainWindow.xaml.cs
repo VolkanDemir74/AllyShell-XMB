@@ -159,8 +159,6 @@ public partial class MainWindow : Window
 
     private void OnPadReleased(string button) => Dispatcher.Invoke(() =>
     {
-        if (button == "Back") _homeBack = false;
-        if (button == "Start") _homeStart = false;
         if (!_padPresses.Remove(button) || !ShellHasForeground || YouTubeHost.IsVisible) return;
         var action = MapPadButton(button);
         if (!_externalInputSuspended && _webFrontendReady && _webBridge is not null && action is not null)

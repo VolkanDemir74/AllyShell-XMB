@@ -9,7 +9,6 @@ public partial class MainWindow
 {
     internal bool GuideHomeEnabled { get; set; } = true;
     private long _nextGuidePress;
-    private bool _homeBack, _homeStart;
     private GameHomeWindow? _home;
     private HwndSource? _homeSource;
     private const int HomeHotKey = 0x414C;
@@ -56,7 +55,6 @@ public partial class MainWindow
     {
         if (_externalInputSuspended == playing) return;
         _padPresses.Clear();
-        _homeBack = _homeStart = false;
         _externalInputSuspended = playing;
         if (!playing) FocusShellContent();
         _ = _webBridge?.EmitAsync("external-state", new { running = playing });
@@ -75,7 +73,6 @@ public partial class MainWindow
     {
         _externalInputSuspended = suspended;
         _padPresses.Clear();
-        _homeStart = _homeBack = false;
         _nextGuidePress = 0;
         _gameFocus.Stop();
         _gameFocus.Tick -= CheckGameFocus;
@@ -98,7 +95,8 @@ public partial class MainWindow
             _gameFocus.Start();
         }
         // Ctrl + Alt + Home, no repeat. Leave existing system bindings alone.
-        if (_webBridge?.HomeAvailable == true && _homeSource == null && PresentationSource.FromVisual(this) is HwndSource source &&
+        if ((_webBridge?.HomeAvailable == true || _webBridge?.WebAppActive == true) &&
+            _homeSource == null && PresentationSource.FromVisual(this) is HwndSource source &&
             HomeNative.RegisterHotKey(source.Handle, HomeHotKey, 0x4003, 0x24))
         {
             _homeSource = source;
@@ -120,7 +118,7 @@ public partial class MainWindow
     {
         if (button == "Guide")
         {
-            if (_webBridge?.HomeAvailable != true)
+            if (_webBridge?.HomeAvailable != true && _webBridge?.WebAppActive != true)
             {
                 if (_guideShell) _webBridge?.ReturnFromProgram();
                 return;
@@ -132,32 +130,44 @@ public partial class MainWindow
             ToggleHome();
             return;
         }
-        if (button == "Back") _homeBack = true;
-        else if (button == "Start") _homeStart = true;
-        else
-        {
-            if (_home is { } menu && HomeNative.GetForegroundWindow() == new WindowInteropHelper(menu).Handle)
-                menu.HandleButton(button);
-            return;
-        }
-        if (_homeBack && _homeStart && _webBridge?.ReturnFromProgram() != true)
-        {
-            // Background polling also synthesizes Guide for this same chord.
-            _nextGuidePress = Environment.TickCount64 + 250;
+        if (_home is { } menu && HomeNative.GetForegroundWindow() == new WindowInteropHelper(menu).Handle)
+            menu.HandleButton(button);
+    }
+
+    private void ArmouryHome()
+    {
+        if (AllowExit || !IsEnabled) return;
+        // The dedicated ASUS button has its own setting, independent of Xbox/PS.
+        if (_home != null || _webBridge?.WebAppActive == true || IsTrackedWindow(HomeNative.GetForegroundWindow()))
             ToggleHome();
+        else if (_webBridge?.HomeAvailable == true)
+        {
+            SwitchGameInput(false);
+            ShowShell();
         }
+        else if (_externalInputSuspended) _webBridge?.ReturnFromProgram();
+        else ShowShell();
     }
 
     private void ToggleHome()
     {
         if (_home != null) { _home.ResumeGame(); return; }
         var target = HomeNative.GetForegroundWindow();
-        if (target == 0 || HomeNative.GetWindowThreadProcessId(target, out var pid) == 0 ||
-            _webBridge?.IsHomeTarget(pid) != true) return;
-        _lastGameWindow = target;
-        SwitchGameInput(true);
+        if (target == 0 || HomeNative.GetWindowThreadProcessId(target, out var pid) == 0) return;
+        var webApp = _webBridge?.WebAppActive == true;
+        bool ValidTarget() => webApp ? _webBridge?.IsWebAppWindow(target, pid) == true : _webBridge?.IsHomeTarget(pid) == true;
+        if (!ValidTarget())
+        {
+            if (webApp) _webBridge?.ReturnFromProgram();
+            return;
+        }
+        if (!webApp)
+        {
+            _lastGameWindow = target;
+            SwitchGameInput(true);
+        }
 
-        var menu = _home = new GameHomeWindow();
+        var menu = _home = new GameHomeWindow(webApp);
         menu.SourceInitialized += (_, _) =>
         {
             var monitor = new HomeNative.MonitorInfo { Size = Marshal.SizeOf<HomeNative.MonitorInfo>() };
@@ -174,7 +184,8 @@ public partial class MainWindow
             // Never act on another foreground app or a reused window handle.
             if (menu.Choice == HomeChoice.Dismiss || !_externalInputSuspended ||
                 HomeNative.GetWindowThreadProcessId(target, out var current) == 0 ||
-                current != pid || _webBridge?.IsHomeTarget(pid) != true) return;
+                current != pid || !ValidTarget()) return;
+            if (menu.Choice == HomeChoice.ReturnToShell) { _webBridge?.ReturnFromProgram(); return; }
             HomeNative.SetForegroundWindow(target);
             if (menu.Choice == HomeChoice.RequestExit)
                 HomeNative.PostMessage(target, 0x0010, 0, 0); // WM_CLOSE, let the game handle saves/prompts.

@@ -73,7 +73,11 @@ For each release, raise the three-part version in `AllyShell.UI.csproj` and tag 
 
 ## Returning to the menu
 
-On a ROG Ally in gamepad mode, press **View + Menu** together. The shortcut opens HOME in a tracked game, returns to AllyShell from an external program, or brings it back from the tray when the system-button shortcut is enabled. Pressing View alone keeps its normal function. Returning to AllyShell leaves the external program running.
+On the ROG Ally (RC71L) and Ally X (RC72LA), press the right **Armoury Crate** button to open HOME in a tracked game or browser app. Press it again to resume. From the desktop it brings AllyShell forward, including from the system tray. The left button still opens Command Center.
+
+This mapping is enabled by default on supported models. Turn it off under **Settings → Gamepad and Key Bindings → ROG Ally - Armoury Crate Button as HOME**, or fully exit AllyShell to restore the ASUS button handler. Closing to the tray keeps the mapping active. The integration uses ASUS System Control Interface events and temporarily stops the current session’s ASUS keyboard shortcut task. Other ASUS on-screen indicators or shortcuts may be affected. It leaves services and startup settings unchanged.
+
+In a browser app such as LANtern, press **B** to resume, choose **XMB’ye dön** to leave the window running, or select **Uygulamayı kapat** and confirm to close the tracked window. If the browser window cannot be identified, the shortcut returns to the XMB without closing anything. **Ctrl + Alt + Home** also opens HOME during a game or browser session.
 
 Windows app shortcuts and browser apps keep the XMB available in Alt+Tab. Returning focus to AllyShell restores input without waiting for a background process to exit. For a game that needs in-game HOME and process tracking, add its game executable or use a Steam game entry.
 
@@ -136,6 +140,8 @@ Runtime state is kept under `%LOCALAPPDATA%\AllyShell`. Repository ignore rules 
 - `tools/yt-dlp.exe` — external resolver executable included in published builds
 
 ## Credits and licensing
+
+Thanks to [Yng314](https://github.com/Yng314) for documenting the ROG Ally’s hardware button events and showing how to preserve Command Center in [ROG Ally Armoury Crate Button to Steam](https://github.com/Yng314/rog-ally-armoury-crate-button-to-steam).
 
 AllyShell is a fork-derived project built on [MaXMB](https://github.com/MaxiBono/MaXMB). The original MaXMB copyright and MIT license are retained in `LICENSE` and `Assets/Frontend/MaXMB/LICENSE.MaXMB.txt`.
 

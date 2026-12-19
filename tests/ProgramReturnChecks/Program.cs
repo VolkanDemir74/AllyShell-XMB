@@ -44,7 +44,7 @@ internal static class Program
 
         var method = typeof(XInputGamepad).GetMethod("BackgroundButtons", BindingFlags.Static | BindingFlags.NonPublic)!;
         bool Guide(int mask) => (Convert.ToInt32(method.Invoke(null, [Enum.ToObject(method.ReturnType, mask)])) & 0x400) != 0;
-        Check(!Guide(16) && !Guide(32) && Guide(48) && Guide(0x400), "View + Menu and Guide, no single-button wake");
+        Check(!Guide(16) && !Guide(32) && !Guide(48) && Guide(0x400), "View + Menu is reserved for Steam, Guide remains available");
         var sony = typeof(XInputGamepad).GetMethod("SonyButtons", BindingFlags.Static | BindingFlags.NonPublic)!;
         Check(Convert.ToInt32(sony.Invoke(null, [1u << 12, 65535u, 32768u, 32768u])) == 0x400,
             "Sony PS button maps to Guide");
