@@ -79,6 +79,8 @@ Runtime state is kept under `%LOCALAPPDATA%\AllyShell`. Repository ignore rules 
 
 ## Credits and licensing
 
+Thanks to [Yng314](https://github.com/Yng314) for documenting the ROG Ally’s hardware button events and showing how to preserve Command Center in [ROG Ally Armoury Crate Button to Steam](https://github.com/Yng314/rog-ally-armoury-crate-button-to-steam).
+
 AllyShell is a fork-derived project built on [MaXMB](https://github.com/MaxiBono/MaXMB). The original MaXMB copyright and MIT license are retained in `LICENSE` and `Assets/Frontend/MaXMB/LICENSE.MaXMB.txt`.
 
 Bundled dependencies and adapted components retain their own licenses. `yt-dlp` is distributed under its upstream license. PlayStation names, visual identity, fonts, icons, sounds and other third-party assets belong to their respective owners and are not granted by the MaXMB MIT license. Verify redistribution rights before publishing third-party asset packages or releases.
