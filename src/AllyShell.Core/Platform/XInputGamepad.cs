@@ -31,6 +31,7 @@ public sealed partial class XInputGamepad
     public event Action<string>? Diagnostic;
     private bool _rawErrorReported;
     public volatile bool BackgroundMode;
+    public volatile bool HomeNavigation;
     private Buttons _last;
     private string _selectedControllerId = "auto";
     private readonly Dictionary<Buttons, (long Started, long Next)> _repeat = [];
@@ -129,6 +130,13 @@ public sealed partial class XInputGamepad
     private Buttons ReadXInput(State state)
     {
         var buttons = (Buttons)state.RawButtons;
+        if (HomeNavigation)
+        {
+            // HOME has a horizontal choice. Use hysteresis so a held stick
+            // moves once, without changing the game's or XMB's normal mapping.
+            if (state.LX < ((_last & Buttons.DPadLeft) != 0 ? -11000 : -20000)) buttons |= Buttons.DPadLeft;
+            if (state.LX > ((_last & Buttons.DPadRight) != 0 ? 11000 : 20000)) buttons |= Buttons.DPadRight;
+        }
         if (RightStickMoved is null) return buttons;
         TrackStick(state.RX / 32768d, -state.RY / 32768d);
         // Separate press and release thresholds keep a held trigger from clicking twice.

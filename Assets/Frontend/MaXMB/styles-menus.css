@@ -340,6 +340,11 @@
 /* starting a game: the whole screen dissolves into black (everything keeps
    moving underneath while it does), then the game starts */
 .fadeblack.show { opacity: 1; pointer-events: auto; transition: opacity 0.9s cubic-bezier(.4,0,.2,1); }
+.fadeblack.show[data-launch-title]::after {
+  content: attr(data-launch-title); position: absolute; bottom: 9vh; right: 6vw;
+  max-width: 82vw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  color: #fffe; font-size: 2.1vh; text-shadow: 0 0 .65em #cde9ff90;
+}
 /* screen brightness dimmer: a black veil whose opacity rises as brightness
    drops. Sits above the UI but below the game-launch fade, and never blocks
    input. */

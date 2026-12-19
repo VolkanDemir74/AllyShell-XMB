@@ -14,7 +14,11 @@ public partial class MainWindow
     private const int HomeHotKey = 0x414C;
     private readonly DispatcherTimer _gameFocus = new() { Interval = TimeSpan.FromMilliseconds(150) };
     private nint _lastGameWindow;
-    private long _launchStarted;
+    private nint _homeTarget;
+    private long _resumeUntil;
+    private long _launchDeadline;
+    private long _windowSince;
+    private bool _gameWasVisible;
     private bool ShellHasForeground => !_inTray && IsVisible && IsEnabled && IsActive &&
         WindowState != WindowState.Minimized && HomeNative.GetForegroundWindow() == new WindowInteropHelper(this).Handle;
     internal bool CanLaunchFromShell => !_externalInputSuspended && ShellHasForeground;
@@ -31,7 +35,7 @@ public partial class MainWindow
             (_home != null && front == new WindowInteropHelper(_home).Handle);
     }
 
-    private bool IsTrackedWindow(nint handle) => handle != 0 &&
+    private bool IsTrackedWindow(nint handle) => handle != 0 && HomeNative.IsWindowVisible(handle) &&
         HomeNative.GetWindowThreadProcessId(handle, out var pid) != 0 && _webBridge?.IsHomeTarget(pid) == true;
 
     // Window focus and the lifetime of a game are separate. A Steam splash
@@ -42,13 +46,24 @@ public partial class MainWindow
         var foreground = HomeNative.GetForegroundWindow();
         if (IsTrackedWindow(foreground))
         {
+            if (_lastGameWindow == 0) _ = _webBridge.EmitAsync("game-window-ready");
+            if (_lastGameWindow != foreground) _windowSince = Environment.TickCount64;
+            if (Environment.TickCount64 - _windowSince >= 3000) _gameWasVisible = true;
             _lastGameWindow = foreground;
+            _resumeUntil = 0;
             SwitchGameInput(true);
         }
-        // A launcher can fail or reuse an existing process. Do not leave a
-        // foreground XMB black for the entire process discovery timeout.
-        else if (ShellHasForeground && (_lastGameWindow != 0 || Environment.TickCount64 - _launchStarted >= 6000))
-            SwitchGameInput(false);
+        else if (ShellHasForeground && _externalInputSuspended)
+        {
+            // Steam may return focus to XMB several times during startup.
+            // Only treat this as Alt+Tab after a live game window had focus.
+            if (IsTrackedWindow(_lastGameWindow))
+            {
+                if (Environment.TickCount64 < _resumeUntil) RestoreTarget(_lastGameWindow);
+                else SwitchGameInput(false);
+            }
+            else if (_gameWasVisible || Environment.TickCount64 >= _launchDeadline) SwitchGameInput(false);
+        }
     }
 
     private void SwitchGameInput(bool playing)
@@ -57,16 +72,33 @@ public partial class MainWindow
         _padPresses.Clear();
         _externalInputSuspended = playing;
         if (!playing) FocusShellContent();
-        _ = _webBridge?.EmitAsync("external-state", new { running = playing });
+        _ = _webBridge?.EmitAsync("external-state", new { running = playing, activeGame = _webBridge.ActiveGameId });
     }
 
     internal bool ResumeTrackedGame()
     {
-        if (!CanLaunchFromShell || !IsTrackedWindow(_lastGameWindow)) return false;
-        if (HomeNative.IsIconic(_lastGameWindow)) HomeNative.ShowWindow(_lastGameWindow, 9); // SW_RESTORE
-        if (HomeNative.GetForegroundWindow() != _lastGameWindow && !HomeNative.SetForegroundWindow(_lastGameWindow)) return false;
+        if (!CanLaunchFromShell) return false;
+        var target = IsTrackedWindow(_lastGameWindow) ? _lastGameWindow : _webBridge?.FindGameWindow() ?? 0;
+        return FocusExistingGame(target);
+    }
+
+    internal bool FocusExistingGame(nint target)
+    {
+        if (!IsTrackedWindow(target)) return false;
+        if (_lastGameWindow == 0) _ = _webBridge?.EmitAsync("game-window-ready");
+        _lastGameWindow = target;
+        _gameWasVisible = true;
+        _resumeUntil = Environment.TickCount64 + 1200;
         SwitchGameInput(true);
+        RestoreTarget(target);
         return true;
+    }
+
+    private static void RestoreTarget(nint target)
+    {
+        if (HomeNative.IsIconic(target)) HomeNative.ShowWindowAsync(target, 9); // SW_RESTORE
+        var foreground = HomeNative.GetForegroundWindow();
+        if (foreground != target) ActivateShell(target, foreground);
     }
 
     private void SetExternalInput(bool suspended)
@@ -77,6 +109,8 @@ public partial class MainWindow
         _gameFocus.Stop();
         _gameFocus.Tick -= CheckGameFocus;
         _lastGameWindow = 0;
+        _gameWasVisible = false;
+        _resumeUntil = 0;
         if (!suspended)
         {
             _home?.Close();
@@ -90,7 +124,7 @@ public partial class MainWindow
         }
         if (_webBridge?.HomeAvailable == true)
         {
-            _launchStarted = Environment.TickCount64;
+            _launchDeadline = Environment.TickCount64 + (long)_webBridge.GameLaunchTimeout.TotalMilliseconds;
             _gameFocus.Tick += CheckGameFocus;
             _gameFocus.Start();
         }
@@ -130,31 +164,56 @@ public partial class MainWindow
             ToggleHome();
             return;
         }
-        if (_home is { } menu && HomeNative.GetForegroundWindow() == new WindowInteropHelper(menu).Handle)
+        if (_home is { IsVisible: true } menu && HomeOwnsPad(menu))
             menu.HandleButton(button);
+    }
+
+    private bool HomeOwnsPad(GameHomeWindow menu)
+    {
+        // An exclusive fullscreen game may keep foreground ownership even
+        // when the topmost HOME window is visible and accepting native input.
+        var front = HomeNative.GetForegroundWindow();
+        return front == new WindowInteropHelper(menu).Handle || front == _homeTarget;
+    }
+
+    private bool RecoverForegroundGame()
+    {
+        if (_externalInputSuspended || _webBridge == null || _webBridge.HomeAvailable) return false;
+        var front = HomeNative.GetForegroundWindow();
+        return front != 0 && HomeNative.GetWindowThreadProcessId(front, out var pid) != 0 &&
+            _webBridge.TryRecoverGame(pid);
     }
 
     private void ArmouryHome()
     {
         if (AllowExit || !IsEnabled) return;
         // The dedicated ASUS button has its own setting, independent of Xbox/PS.
-        if (_home != null || _webBridge?.WebAppActive == true || IsTrackedWindow(HomeNative.GetForegroundWindow()))
+        if (_home != null || _webBridge?.WebAppActive == true || _webBridge?.HomeAvailable == true ||
+            RecoverForegroundGame())
             ToggleHome();
-        else if (_webBridge?.HomeAvailable == true)
-        {
-            SwitchGameInput(false);
-            ShowShell();
-        }
         else if (_externalInputSuspended) _webBridge?.ReturnFromProgram();
         else ShowShell();
     }
 
     private void ToggleHome()
     {
-        if (_home != null) { _home.ResumeGame(); return; }
+        if (_home != null)
+        {
+            if (HomeOwnsPad(_home)) _home.ResumeGame();
+            else _home.Close();
+            return;
+        }
         var target = HomeNative.GetForegroundWindow();
-        if (target == 0 || HomeNative.GetWindowThreadProcessId(target, out var pid) == 0) return;
         var webApp = _webBridge?.WebAppActive == true;
+        if (!webApp && !IsTrackedWindow(target))
+        {
+            // Focus may briefly be on the desktop or shell during a mode switch.
+            // Never replace an unrecognized game with the XMB.
+            if (target != 0 && target != HomeNative.GetShellWindow() && !ShellHasForeground) return;
+            target = IsTrackedWindow(_lastGameWindow) ? _lastGameWindow : _webBridge?.FindGameWindow() ?? 0;
+            if (target == 0 && ShellHasForeground) SwitchGameInput(false);
+        }
+        if (target == 0 || HomeNative.GetWindowThreadProcessId(target, out var pid) == 0) return;
         bool ValidTarget() => webApp ? _webBridge?.IsWebAppWindow(target, pid) == true : _webBridge?.IsHomeTarget(pid) == true;
         if (!ValidTarget())
         {
@@ -164,10 +223,30 @@ public partial class MainWindow
         if (!webApp)
         {
             _lastGameWindow = target;
+            _gameWasVisible = true;
             SwitchGameInput(true);
         }
 
+        _homeTarget = target;
+        _padPresses.Clear();
+        if (_pad != null) { _pad.BackgroundMode = false; _pad.HomeNavigation = true; }
         var menu = _home = new GameHomeWindow(webApp);
+        // Deactivation alone is not dismissal: some games immediately retake
+        // focus. Dismiss on an actual switch to another application instead.
+        var watch = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+        var shownAt = Environment.TickCount64;
+        watch.Tick += (_, _) =>
+        {
+            if (HomeOwnsPad(menu)) return;
+            var front = HomeNative.GetForegroundWindow();
+            if (Environment.TickCount64 - shownAt < 1000 &&
+                (front == 0 || front == new WindowInteropHelper(this).Handle || front == HomeNative.GetShellWindow()))
+            {
+                ActivateShell(new WindowInteropHelper(menu).Handle, front);
+                return;
+            }
+            menu.Close();
+        };
         menu.SourceInitialized += (_, _) =>
         {
             var monitor = new HomeNative.MonitorInfo { Size = Marshal.SizeOf<HomeNative.MonitorInfo>() };
@@ -178,19 +257,29 @@ public partial class MainWindow
                     r.Right - r.Left, r.Bottom - r.Top, 0x0010);
             }
         };
-        menu.Closed += (_, _) =>
+        menu.Closing += (_, _) =>
         {
-            _home = null;
+            watch.Stop();
             // Never act on another foreground app or a reused window handle.
             if (menu.Choice == HomeChoice.Dismiss || !_externalInputSuspended ||
                 HomeNative.GetWindowThreadProcessId(target, out var current) == 0 ||
                 current != pid || !ValidTarget()) return;
             if (menu.Choice == HomeChoice.ReturnToShell) { _webBridge?.ReturnFromProgram(); return; }
-            HomeNative.SetForegroundWindow(target);
+            // Return focus while HOME still owns the foreground, before Windows
+            // can activate the black launcher window behind it.
+            if (!webApp) _resumeUntil = Environment.TickCount64 + 1200;
+            RestoreTarget(target);
             if (menu.Choice == HomeChoice.RequestExit)
                 HomeNative.PostMessage(target, 0x0010, 0, 0); // WM_CLOSE, let the game handle saves/prompts.
         };
+        menu.Closed += (_, _) =>
+        {
+            _home = null;
+            _homeTarget = 0;
+            if (_pad != null) { _pad.HomeNavigation = false; _pad.BackgroundMode = _inTray; }
+        };
         menu.Show();
+        watch.Start();
         menu.Activate();
         if (HomeNative.GetForegroundWindow() == target)
             ActivateShell(new WindowInteropHelper(menu).Handle, target);
@@ -206,7 +295,8 @@ public partial class MainWindow
         [DllImport("user32.dll")] internal static extern nint GetShellWindow();
         [DllImport("user32.dll")] internal static extern bool SetForegroundWindow(nint hwnd);
         [DllImport("user32.dll")] internal static extern bool IsIconic(nint hwnd);
-        [DllImport("user32.dll")] internal static extern bool ShowWindow(nint hwnd, int command);
+        [DllImport("user32.dll")] internal static extern bool IsWindowVisible(nint hwnd);
+        [DllImport("user32.dll")] internal static extern bool ShowWindowAsync(nint hwnd, int command);
         [DllImport("user32.dll")] internal static extern uint GetWindowThreadProcessId(nint hwnd, out int pid);
         [DllImport("user32.dll")] internal static extern bool PostMessage(nint hwnd, uint message, nint w, nint l);
         [DllImport("user32.dll")] internal static extern nint MonitorFromWindow(nint hwnd, uint flags);

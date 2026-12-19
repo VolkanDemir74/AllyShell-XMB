@@ -1044,10 +1044,25 @@ Are you sure you want to continue?`,
     const onFocus = () => { if (!left) return; off(); call("game_mode_end").catch(() => {}); };
     window.addEventListener("blur", onBlur); window.addEventListener("focus", onFocus);
   },
+  _clearLaunchHint() {
+    clearTimeout(this._launchHint);
+    document.getElementById("fadeblack")?.removeAttribute("data-launch-title");
+  },
   async _launch(game) {
     if (this.inputSuspended) return;
     if (IN_ALLYSHELL && /^https?:\/\//i.test(game.launch)) return this._openWebApp(game.launch);
     if (IN_ALLYSHELL && game.shellActivation) return this._launchApp(game);
+    const identity = game.id?.startsWith("steam-") ? "steam:" + game.steamAppId : game.libraryId;
+    if (IN_ALLYSHELL && identity && this._activeGameId === identity) {
+      // Returning to an existing game should feel like switching windows.
+      this._launching = true;
+      try {
+        const r = await call("launch_game", { folder: game.folder, launch: game.launch, args: game.args || [] });
+        if (!r?.ok) this._shotFeedback(r?.error || "Oyun penceresi bulunamadı.", "error");
+      } catch (e) { this._shotFeedback(String(e), "error"); }
+      finally { this._launching = false; }
+      return;
+    }
     // Game mode: fade to black, silence the whole app (whatever Play Audio in
     // Background says) and stop everything (wave, animations, videos, icon
     // loading, controller reading); the app stays full screen behind the game.
@@ -1060,6 +1075,9 @@ Are you sure you want to continue?`,
     this._appWatchOff && this._appWatchOff();   // (a program started before: the game's own watch from now on)
     this._launching = true;   // (no input meanwhile: see onInput)
     fb.classList.add("show");
+    if (IN_ALLYSHELL) this._launchHint = setTimeout(() => {
+      fb.dataset.launchTitle = (game.title || "Oyun") + " başlatılıyor…";
+    }, 2200);
     const music = [this.audio.bg, this.audio.preview].filter((a) => a && !a.paused);
     const vols = music.map((a) => a.volume), t0 = performance.now(), FADE = 900;
     await new Promise((res) => {
@@ -1083,6 +1101,7 @@ Are you sure you want to continue?`,
     const startedAt = performance.now();
     const restore = () => {
       if (!this._inGame) return;
+      this._clearLaunchHint();
       if (onKey) window.removeEventListener("keydown", onKey, true);
       if (vis) document.removeEventListener("visibilitychange", vis);
       if (unlisten) { try { unlisten(); } catch (e) {} }

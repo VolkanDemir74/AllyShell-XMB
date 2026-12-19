@@ -484,7 +484,8 @@ window.addEventListener("blur", resetPadInput);
 // After a game the backend asks whether the page is still running: it answers
 // at once (one that doesn't answer has stopped during the game and is made
 // anew, see focus.rs)
-listen("game-exited", () => { xmb.restoreGameMode(); call("page_alive").catch(() => {}); });
+listen("game-window-ready", () => xmb._clearLaunchHint());
+listen("game-exited", () => { xmb._activeGameId = null; xmb.restoreGameMode(); call("page_alive").catch(() => {}); });
 listen("app-shutdown", () => {
   document.body.classList.add("in-game");
   audio.enterGame();
@@ -497,6 +498,7 @@ listen("tray-state", (hidden) => {
 listen("external-state", (p) => {
   resetPadInput();
   const running = !!p?.running;
+  xmb._activeGameId = p?.activeGame || null;
   // Programs can reuse background processes. Keep the menu painted for
   // Alt+Tab and suppress input separately from the game's black overlay.
   xmb._externalProgram = running && !!p?.program;

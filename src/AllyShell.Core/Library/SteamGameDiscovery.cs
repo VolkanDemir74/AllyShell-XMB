@@ -53,7 +53,9 @@ public static class SteamGameDiscovery
             // An installed game can also have update flags, e.g. 6 = installed + update required.
             if (!uint.TryParse(Match(text, "StateFlags"), out var state) ||
                 (state & fullyInstalled) == 0 || (state & (uninstalled | uninstalling)) != 0) continue;
-            var directory = Path.Combine(apps, "common", install);
+            // Steam's registry path can use forward slashes, while Win32
+            // reports the running executable with backslashes.
+            var directory = Path.GetFullPath(Path.Combine(apps, "common", install));
             if (!Directory.Exists(directory)) continue;
             yield return new SteamGame(id, name, directory,
                 FirstExisting(Path.Combine(cache, $"{id}_header.jpg"), Path.Combine(cache, $"{id}_library_600x900.jpg")),

@@ -60,8 +60,4 @@ public partial class GameHomeWindow : Window
         }
         else Choices.HandleKey(e);
     }
-    private void OnDeactivate(object sender, EventArgs e)
-    {
-        Dispatcher.InvokeAsync(() => { if (IsVisible && !IsActive) Close(); });
-    }
 }

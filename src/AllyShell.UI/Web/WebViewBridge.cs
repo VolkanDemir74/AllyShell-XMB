@@ -52,6 +52,8 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
     private CancellationTokenSource? _launchCancellation;
     private bool _launchPending;
     private string? _activeGameId;
+    private LibraryEntry? _lastGame;
+    internal string? ActiveGameId => _activeGameId;
     private ProgramReturn? _program;
     internal bool WebAppActive => _program?.IsWebApp == true;
     internal bool IsWebAppWindow(nint hwnd, int pid) => _program?.OwnsWindow(hwnd, pid) == true;
@@ -67,7 +69,9 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
     private readonly List<string> _musicScrapeErrors = [];
     public event Action<bool>? ExternalInputSuspensionChanged;
     public bool HomeAvailable { get; private set; }
+    internal TimeSpan GameLaunchTimeout => _session.LaunchTimeout;
     public bool IsHomeTarget(int pid) => HomeAvailable && _session.TracksProcess(pid);
+    internal nint FindGameWindow() => HomeAvailable ? _session.FindGameWindow() : 0;
 
     public string InitializeReleaseLog()
     {
@@ -739,6 +743,8 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         var item = (await _library.LoadAsync()).FirstOrDefault(x => x.Id == id) ?? throw new InvalidOperationException("Menu item was not found.");
         if (item.Kind is ShortcutKind.WebUrl or ShortcutKind.ChromeApp)
             return OpenWebApp(new JsonObject { ["url"] = item.Target });
+        if (item.Target.StartsWith("steam://", StringComparison.OrdinalIgnoreCase) && SteamGameDiscovery.LinkedAppId(item) != null)
+            return StartGame(item);
         if (!IsGameCategory(item.Category) || item.UsesShellActivation()) return StartProgram(item);
         return StartGame(item);
     }
@@ -1289,6 +1295,8 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         };
         if (entry.Kind is ShortcutKind.WebUrl or ShortcutKind.ChromeApp)
             return OpenWebApp(new JsonObject { ["url"] = entry.Target });
+        if (entry.Target.StartsWith("steam://", StringComparison.OrdinalIgnoreCase) && SteamGameDiscovery.LinkedAppId(entry) != null)
+            return StartGame(entry);
         if (entry.UsesShellActivation() || args["program"]?.GetValue<bool>() == true) return StartProgram(entry);
         return StartGame(entry);
     }
@@ -1299,17 +1307,34 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
             return new { ok = false, error = "AllyShell ön planda değil." };
         if (_launchCancellation != null)
         {
-            if (entry.Id == _activeGameId && window is MainWindow main && main.ResumeTrackedGame())
+            if (GameIdentity(entry) == _activeGameId && window is MainWindow main && main.ResumeTrackedGame())
                 return new { ok = true };
             return new { ok = false, error = "Bir oyun zaten çalışıyor." };
         }
-        _launchCancellation = new CancellationTokenSource();
-        _activeGameId = entry.Id;
-        _ = TrackGameAsync(entry, _launchCancellation.Token);
+        BeginGame(entry);
         return new { ok = true };
     }
 
-    private async Task TrackGameAsync(LibraryEntry entry, CancellationToken token)
+    private static string GameIdentity(LibraryEntry entry) =>
+        SteamGameDiscovery.LinkedAppId(entry) is { } appId ? "steam:" + appId : entry.Id;
+
+    internal bool TryRecoverGame(int pid)
+    {
+        if (_program != null || _launchPending || _launchCancellation != null || _lastGame == null ||
+            !_session.MatchesPreviousGame(pid)) return false;
+        BeginGame(_lastGame, pid);
+        return true;
+    }
+
+    private void BeginGame(LibraryEntry entry, int? attachPid = null)
+    {
+        _launchCancellation = new CancellationTokenSource();
+        _lastGame = entry;
+        _activeGameId = GameIdentity(entry);
+        _ = TrackGameAsync(entry, _launchCancellation.Token, attachPid);
+    }
+
+    private async Task TrackGameAsync(LibraryEntry entry, CancellationToken token, int? attachPid)
     {
         HomeAvailable = true;
         var ok = false;
@@ -1317,7 +1342,10 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         {
             SetExternalSuspended(true);
             await EmitAsync("external-state", new { running = true });
-            ok = await _session.LaunchAndTrackAsync(entry, token);
+            ok = await _session.LaunchAndTrackAsync(entry, token, hwnd =>
+            {
+                if (window is MainWindow shell) shell.FocusExistingGame(hwnd);
+            }, attachPid);
         }
         catch (Exception ex) { Debug.WriteLine($"Game session failed: {ex.Message}"); }
         finally

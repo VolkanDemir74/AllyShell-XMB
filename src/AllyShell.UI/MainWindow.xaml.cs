@@ -124,12 +124,17 @@ public partial class MainWindow : Window
 
     private void OnPad(string button) => Dispatcher.Invoke(() =>
     {
-        if (_externalInputSuspended || (_webBridge?.HomeAvailable == true && !ShellHasForeground))
+        if (_home != null || _externalInputSuspended || (_webBridge?.HomeAvailable == true && !ShellHasForeground))
         {
             HandleHomePad(button);
             return;
         }
-        if (button == "Guide") { ShowShellFromGuide(); return; }
+        if (button == "Guide")
+        {
+            if (GuideHomeEnabled && RecoverForegroundGame()) HandleHomePad(button);
+            else ShowShellFromGuide();
+            return;
+        }
         if (!ShellHasForeground) return;
         _padPresses.Add(button);
         if (RouteYouTubePad(button)) return;

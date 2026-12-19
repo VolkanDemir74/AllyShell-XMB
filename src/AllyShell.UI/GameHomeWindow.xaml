@@ -5,7 +5,7 @@
         Title="AllyShell HOME" WindowStyle="None" ResizeMode="NoResize"
         AllowsTransparency="True" Background="#B50A1019" Topmost="True" ShowInTaskbar="False"
         FontFamily="{StaticResource AllyShellFont}" FontWeight="SemiBold" Foreground="White"
-        PreviewKeyDown="OnHomeKey" Deactivated="OnDeactivate">
+        PreviewKeyDown="OnHomeKey">
   <Viewbox Stretch="Uniform">
     <Grid Width="1280" Height="720" Margin="0">
       <ui:XmbStatus/>
