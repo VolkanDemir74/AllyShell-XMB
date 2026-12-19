@@ -119,9 +119,9 @@ export class Confirm extends Confirmation {
     this.host.className = "form show confirmation-host";
     document.body.classList.add("menu-open");
   }
-  open(text, options, onDone, onCancel) {
+  open(text, options, onDone, onCancel, { icon } = {}) {
     this._openHost();
-    this.show(this.host, { text, options,
+    this.show(this.host, { text, options, icon,
       onChoose: choice => { this.audio.play("ok", .6); onDone?.(choice); },
       onBack: () => { this.audio.play("back", .5); onCancel?.(); }
     });

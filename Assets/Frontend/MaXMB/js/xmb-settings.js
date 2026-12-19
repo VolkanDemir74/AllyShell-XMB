@@ -235,6 +235,8 @@ export const SettingsMethods = {
     drills["Yazılım Hakkında"] = [
       { kind: "action", act: "check_updates", title: "Güncellemeleri Kontrol Et", icon: { sys: "icon_download.png" },
         sub: `Yüklü sürüm: AllyShell v${this.appInfo?.version}  •  Windows x64` },
+      { kind: "action", act: "lantern_about", title: "LANtern Hakkında", icon: { sys: "icon_tv.png" },
+        sub: "Yerel ağda ekran izleme  •  GitHub" },
     ];
     drills["Media Settings"] = [
       ...drills["Video Settings"], ...drills["Music Settings"],

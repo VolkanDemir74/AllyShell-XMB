@@ -20,6 +20,7 @@ import { PhotoViewer } from "./photoviewer.js";
 import { SECTION_MODES, SectionMethods } from "./sections.js";
 import { VideoPlayer } from "./videoplayer.js";
 import { sysBase } from "./themes.js";
+import { AppMethods } from "./xmb-apps.js";
 import { SettingsMethods } from "./xmb-settings.js";
 import { ShortcutImportMenu } from "./shortcut-import.js";
 import { IconStyleMethods } from "./xmb-iconstyle.js";
@@ -219,15 +220,6 @@ export class Xmb {
       if (col && menu.categoryNames?.[id]) col.label = menu.categoryNames[id];
       if (col) cols.push(col);
     }
-    for (const entry of (this._customMenuItems || []).filter((x) => !x.isHidden && !["game","games"].includes(String(x.category || "").toLowerCase()))) {
-      const id = String(entry.category || "game").toLowerCase().replace("games", "game").replace("applications", "network");
-      const col = cols.find((x) => x.id === id); if (!col) continue;
-      const extra = entry.background || entry.preview || entry.music || entry.musicMediaId ? entry : null;
-      const icon = entry.icon || entry.preview
-        ? { art:entry.icon || "./assets/icons/theme/icon_setting_item.png", preview:entry.preview, gameArt:true, plainLabel:true }
-        : { sys:"icon_setting_item.png" };
-      col.items.push({ kind:"action", act:`menu_launch::${entry.id}`, title:entry.name, sub:entry.description || "", customItem:entry, icon, extra });
-    }
     // (custom sections from System Settings > Sections go where they were placed)
     this.columns = await this._withSections(cols);
   }
@@ -236,6 +228,11 @@ export class Xmb {
   // of reading every library again. `games`: the library just scanned (the
   // last one read when not given).
   async _buildColumn(id, games) {
+    const col = await this._baseColumn(id, games);
+    if (col) this._appendApps(col);
+    return col;
+  }
+  async _baseColumn(id, games) {
     switch (id) {
       case "home": {
         const ordered = [...(games || [])].sort((a,b)=>(Date.parse(b.lastPlayedAt||0)||0)-(Date.parse(a.lastPlayedAt||0)||0)||cmpNatural(String(a.title),String(b.title)));
@@ -278,15 +275,8 @@ export class Xmb {
         if (!games) games = this._lastGames || await call("scan_library");
         return { id: "game", label: "Game", icon: "tex_game.png", items: this._gameItems(games) };
       }
-      case "network": return { id: "network", label: "Network", icon: "icon_network.png", items: [
-        { kind: "action", act: "inet_browser", title: "Internet Browser", sub: "", icon: { sys: "icon_browser.png" } },
-        { kind: "action", act: "inet_search", title: "Internet Search", sub: "", icon: { sys: "icon_inet_search.png" } },
-      ] };
-      case "tvvideo": return { id: "tvvideo", label: "TV/Video Services", icon: "icon_tv.png", items: [
-        { kind: "action", act: "youtube", title: "YouTube", sub: "Browse with your controller.",
-          opts: [{ act: "youtube", label: "Open YouTube" }, { act: "youtube_browser", label: "Open in Browser" }],
-          icon: { art: "./assets/icons/system/youtube.png", gameArt: true, plainLabel: true, artCls: "yt-art" } },
-      ] };
+      case "network": return { id: "network", label: "Network", icon: "icon_network.png", items: [] };
+      case "tvvideo": return { id: "tvvideo", label: "TV/Video Services", icon: "icon_tv.png", items: [] };
       case "system": return { id: "system", label: "System", icon: "icon_poweroff.png", items: [
         { kind: "action", act: "system_desktop", title: "Return to Windows Desktop", sub: "", icon: { sys: "icon_remoteplay.png" } },
         { kind: "action", act: "system_minimize", title: "Minimize AllyShell", sub: "", icon: { sys: "icon_download.png" } },
@@ -657,6 +647,7 @@ export class Xmb {
     const el = document.createElement("div");
     const cardCls = (it.kind === "playercard" || it.kind === "friendcard") ? "item-card" : "";
     el.className = `item fresh ${it.kind === "game" ? "item-game" : ""}${it.secItem ? " sec-game" : ""}${it.kind === "video" ? " item-video" : ""} ${cardCls} ${isUserContent(it) ? "uc" : ""}`;
+    if (it.customItem || it.builtinApp === "lantern") el.classList.add("item-shortcut");
     // Every non-card item carries its own title label INSIDE the item, so
     // the title travels with its icon. The selected item's label also
     // holds its description (filled in by _refreshDetail).
@@ -783,7 +774,7 @@ export class Xmb {
         it._el.style.zIndex = isSel ? "5" : "1";
         // songs / photos / videos / games: a title too long for the screen
         // scrolls (marquee) instead of running off the edge
-        if (isUserContent(it)) {
+        if (isUserContent(it) || it.customItem) {
           const t = it._el.querySelector(".il-title");
           if (t) {
             // (the label's margin is the same for every row of a kind: measured once)
@@ -986,7 +977,7 @@ export class Xmb {
     }
     // Always clear any backdrop first, so a previous subsection's background /
     // description never lingers (e.g. moving into the empty Friends column).
-    this.wave.setHidden(false); this.$bg.classList.remove("show"); this.$bg.style.backgroundImage = "";
+    this.wave.setHidden(false); this.$bg.classList.remove("show", "shortcut-bg"); this.$bg.style.backgroundImage = "";
     if (!it) { this._applyBgMusic(); this._refreshDetail(); return; }
     this._applyBgMusic();
     if (it.kind === "game" || it.extra) {
@@ -1171,7 +1162,7 @@ export class Xmb {
     if (!it) return;
     switch (it.kind) {
       case "drill": this._drill(it); break;
-      case "game": this.audio.play("enter", 0.6); if (it.appMode) this._launchApp(it.game); else this._launch(it.game); break;
+      case "game": this.audio.play("enter", 0.6); return it.appMode ? this._launchApp(it.game) : this._launch(it.game);
       case "user":
         // logged in: the user who's logged in asks to log out, another one asks to switch
         if (this.user && !this.locked) { if (it.user.id === this.user.id) this._askLogOut(it.user); else this._askSwitchUser(it.user); }
@@ -1192,7 +1183,8 @@ export class Xmb {
   _options() {
     const it = this._level().items[this._level().sel];
     if (!it) return;
-    if (it.kind === "game") this._gameOptions(it.game);
+    if (it.builtinApp || it.customItem) this._appOptions(it);
+    else if (it.kind === "game") this._gameOptions(it.game);
     else if (it.missingGame) this._missingGameOptions(it.missingGame);
     else if (it.kind === "user") this._userOptions(it.user);
     else if (it.psnAuth) this._accountOptions(it);
@@ -1331,6 +1323,8 @@ export class Xmb {
       case "theme_reset": return this._resetThemeSettings();
       case "theme_load": return this._loadThemePreset(it && it.tpreset);
       case "inet_browser": return this._openWebApp("https://www.google.com/");
+      case "lantern": return this._openLantern();
+      case "lantern_about": return this._lanternAbout();
       case "youtube": return this._openYouTube();
       case "youtube_browser": return this._openWebApp("https://www.youtube.com/");
       case "launch_home": if (this._homeGame) { this.audio.play("enter", 0.6); this._launch(this._homeGame); } return;
@@ -1655,13 +1649,18 @@ export class Xmb {
     }, 4000);
   }
 
+  get inputSuspended() {
+    return this._launching || this._inGame || this._externalProgram || document.body.classList.contains("in-game");
+  }
+
   onInput(a) {
+    if (this.inputSuspended) return;
     const waking = document.body.classList.contains("game-ambient");
     this._armIdle(); this._inputAt = performance.now();
     if (waking) return;
     // while Preload All Songs is running, the menu is locked: no navigation,
     // no leaving, no other action until it finishes.
-    if (this._preloadState === "loading" || this._busy || this._signingIn || this._launching) return;
+    if (this._preloadState === "loading" || this._busy || this._signingIn) return;
     if (this.overlay) { this.overlay.onInput(a); return; }
     if (this._placing) { this._placeInput(a); return; }     // moving a section
     if (this._busy) return;                                   // converting a video
@@ -1906,4 +1905,4 @@ export class Xmb {
   }
 }
 
-Object.assign(Xmb.prototype, SectionMethods, SettingsMethods, IconStyleMethods, ThemeMethods, BackgroundMethods, FriendMethods, PsnMethods, GameMethods, MediaMethods, UserMethods, BrowserMethods, TrophyMethods, SteamFriendMethods);
+Object.assign(Xmb.prototype, AppMethods, SectionMethods, SettingsMethods, IconStyleMethods, ThemeMethods, BackgroundMethods, FriendMethods, PsnMethods, GameMethods, MediaMethods, UserMethods, BrowserMethods, TrophyMethods, SteamFriendMethods);

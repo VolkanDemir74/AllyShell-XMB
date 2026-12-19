@@ -12,6 +12,27 @@ public sealed class LibraryRepository
         finally { WriteGate.Release(); }
     }
 
+    // Only change placement. The frontend's projection omits process bindings,
+    // original media sources and other fields needed to launch the shortcut.
+    public async Task MoveMenuItemAsync(string id, string category)
+    {
+        if (category is not ("home" or "photo" or "music" or "video" or "tvvideo" or "network" or "game"))
+            throw new InvalidDataException("Geçersiz kategori.");
+        await WriteGate.WaitAsync();
+        try
+        {
+            var entries = await ReadForImportAsync();
+            var item = entries.SingleOrDefault(x => x.Id == id) ?? throw new InvalidDataException("Kısayol bulunamadı.");
+            if (category == "game" && item.Kind is not (ShortcutKind.Exe or ShortcutKind.Lnk))
+                throw new InvalidDataException("Oyunlar için bir program veya Windows kısayolu seç.");
+            item.Category = category;
+            if (ShortcutImport.Exists(entries.Where(x => x != item).ToList(), item))
+                throw new InvalidDataException("Bu kısayol hedef kategoride zaten var.");
+            await AtomicJsonStore.SaveAsync(AllyShellPaths.LibraryFile, entries);
+        }
+        finally { WriteGate.Release(); }
+    }
+
     // Never let the normal empty-library fallback overwrite an unreadable library.
     internal async Task<List<LibraryEntry>> ReadForImportAsync()
     {

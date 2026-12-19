@@ -1,5 +1,5 @@
 // XMB: media (the Xmb class's methods, from xmb.js; put on its prototype there)
-import { FIXED_ITEMS, FORMAT_NAMES, MEDIA_MODES, discographyOrder, fmtDurClock, fmtSize, fmtTime, winPath } from "./xmb-shared.js";
+import { FORMAT_NAMES, MEDIA_MODES, discographyOrder, fmtDurClock, fmtSize, fmtTime, winPath } from "./xmb-shared.js";
 import { assetUrl, bumpAsset, call, cmpBase, cmpNatural, cmpText, noExt, thumbUrl } from "./api.js";
 import { docThumb, isDocPath } from "./docs.js";
 import { sysUrl } from "./themes.js";
@@ -20,7 +20,7 @@ export const MediaMethods = {
     for (const id of only ? [only] : ["photo", "video", "music"]) {
       const col = this.columns ? this.columns.find((c) => c.id === id) : null;
       if (!col) continue;
-      const items = id === "music" ? await this._musicItems() : [...col.items.slice(0, FIXED_ITEMS[id]), ...await this._mediaSectionItems(id)];
+      const items = (await this._buildColumn(id)).items;
       const same = items.length === col.items.length && items.every((x, i) => x.title === col.items[i].title && x.sub === col.items[i].sub);
       if (same && !force) continue;
       col.items = items;
@@ -402,7 +402,7 @@ export const MediaMethods = {
       this._render(); this._onSelect();
     }
     if (col && (this.levels.length === 1 || this.columns[this.selCat] !== col)) {
-      try { col.items = [...col.items.slice(0, FIXED_ITEMS.video), ...await this._mediaSectionItems("video")]; } catch (e) {}
+      try { col.items = (await this._buildColumn("video")).items; } catch (e) {}
       if (col.sel != null && col.sel >= col.items.length) col.sel = Math.max(0, col.items.length - 1);
       if (this.columns[this.selCat] === col && this.levels.length === 1) { this.levels[0].items = col.items; this._render(); this._onSelect(); }
     }
@@ -429,7 +429,7 @@ export const MediaMethods = {
       this._render(); this._onSelect();
     }
     if (!here || this.levels.length === 1) {
-      try { col.items = await this._musicItems(); } catch (e) {}
+      try { col.items = (await this._buildColumn("music")).items; } catch (e) {}
       if (col.sel != null && col.sel >= col.items.length) col.sel = Math.max(0, col.items.length - 1);
       if (here && this.levels.length === 1) { this.levels[0].items = col.items; this._render(); this._onSelect(); }
     }
@@ -439,7 +439,7 @@ export const MediaMethods = {
     const ci = this.columns ? this.columns.findIndex((c) => c.id === "photo") : -1;
     if (ci < 0 || ci === this.selCat) return;
     const col = this.columns[ci];
-    col.items = [...col.items.slice(0, FIXED_ITEMS.photo), ...await this._mediaSectionItems("photo")];
+    col.items = (await this._buildColumn("photo")).items;
   },
 
   // Photo Gallery visor: a fullscreen viewer of every image saved on the system

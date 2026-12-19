@@ -133,7 +133,7 @@ export const GameMethods = {
     const home = this.columns?.find((c) => c.id === "home");
     if (!home) return;
     const updated = await this._buildColumn("home", this._lastGames || []);
-    home.items = [...updated.items, ...home.items.filter((x) => x.customItem)];
+    home.items = updated.items;
     if (this.columns[this.selCat] !== home || this.overlay) return;
     const [top, inner] = this.levels;
     const open = top.items[top.sel];
@@ -728,9 +728,10 @@ Are you sure you want to continue?`,
       const still = () => { const l = this._level(); return l.items[l.sel] === it && this._stillRevealed(it); };
       const show = () => {
         if (!still()) return;
+        this.$bg.classList.toggle("shortcut-bg", !!it.customItem);
         this.$bg.style.backgroundImage = `url("${url}")`; this.$bg.classList.add("show"); this._syncWaveHidden();
         // Hide Game Title on Background (Game Settings): the name goes once the background is up
-        if ((it.game ? this._gameHideTitle(it.game) : this.settings?.behavior?.gameHideTitle) && it._el) it._el.classList.add("bg-notitle");
+        if (!it.customItem && (it.game ? this._gameHideTitle(it.game) : this.settings?.behavior?.gameHideTitle) && it._el) it._el.classList.add("bg-notitle");
       };
       im.src = url;
       (im.decode ? im.decode() : new Promise((r, j) => { im.onload = r; im.onerror = j; })).then(show, () => { if (im.naturalWidth) show(); });
@@ -747,7 +748,11 @@ Are you sure you want to continue?`,
       if (frame) {
         // the video / GIF shows in its own shape too (back to the icon's after)
         const fit = () => { frame._previewOn = true; fitArtRatio(frame, gif ? v.naturalWidth : v.videoWidth, gif ? v.naturalHeight : v.videoHeight); };
-        v.addEventListener(gif ? "load" : "loadedmetadata", fit, { once: true });
+        if (it.customItem) {
+          v.classList.add("steam-clip");
+          v.addEventListener(gif ? "load" : "playing", () => v.classList.add("ready"), { once: true });
+          v.addEventListener("error", () => { if (this._previewVid === v) this._removeIconPreview(); }, { once: true });
+        } else v.addEventListener(gif ? "load" : "loadedmetadata", fit, { once: true });
         frame.appendChild(v); if (!gif) v.play().catch(() => {}); this._previewVid = v;
       }
     } else if (IN_ALLYSHELL && (it.game?.steamAppId || isManualGame(it.game)) && !g.preview && this.settings?.behavior?.steamIconPreviews !== false) {
@@ -842,6 +847,7 @@ Are you sure you want to continue?`,
     const done = () => { this.overlay = null; if (el) el.classList.remove("gm-open", "gm-band"); };
     this.gameMenu.open({ withBg, fmt: game.console || "PS3", lower: [
       { id:"start", label:"Start" }, { id:"info", label:"Information" },
+      ...(IN_ALLYSHELL && isManualGame(game) ? [{ id:"move", label:"Kategori Değiştir" }] : []),
       ...(IN_ALLYSHELL && isManualGame(game) && !game.preview ? [{ id:"iconpreview", label:"Icon Preview" }] : []),
       { id:"artwork", label:"Artwork Management" }, { id:"musicmgmt", label:"Music Management" }, { id:"resetart", label:"Reset Artwork" },
       { id:"favorite", label:"Add to Favorites" }, { id:"pin", label:"Pin to Home" }, { id:"search", label:"Internet Search" },
@@ -858,6 +864,7 @@ Are you sure you want to continue?`,
         this.mediaMode.game = val; if (this.user) { this.user.mediaMode = this.mediaMode; this._persistUser(); }
         this.gameMenu.close(); done(); Promise.resolve(this._rebuildAndStay()).then(() => this._updateMediaSort(true)); return;
       }
+      if (id === "move") { this.gameMenu.close(); done(); this._pickAppCategory(it); return; }
       if (id === "start") { this.gameMenu.close(); done(); this.audio.play("enter", 0.6); this._launch(game); return; }
       if (id === "info") { this.audio.play("enter", 0.5); this.gameMenu.close(); done(); this._gameInfoPanel(game); return; }
       if (id === "iconpreview") { this.gameMenu.close(); done(); return choosePreview(this, game); }
@@ -1021,8 +1028,11 @@ Are you sure you want to continue?`,
   // a program / script from a custom section: started like a game, but the
   // app keeps its sound and its screen (no black screen, nothing muted)
   async _launchApp(game) {
+    if (this.inputSuspended) return;
     // (program: the app's screen stays showing while it runs)
-    const r = await call("launch_game", { folder: game.folder, launch: game.launch, args: game.args || [], program: true }).catch(() => null);
+    this._launching = true;
+    const r = await call("launch_game", { folder: game.folder, launch: game.launch, args: game.args || [], program: true })
+      .catch(() => null).finally(() => { this._launching = false; });
     if (!r || r.ok === false) { this.audio.play("error", 0.5); return; }
     // (the program is followed like a game, the app stepping aside; once the
     // user is back in the app, it's itself again at once: its priority, the
@@ -1035,6 +1045,7 @@ Are you sure you want to continue?`,
     window.addEventListener("blur", onBlur); window.addEventListener("focus", onFocus);
   },
   async _launch(game) {
+    if (this.inputSuspended) return;
     if (IN_ALLYSHELL && /^https?:\/\//i.test(game.launch)) return this._openWebApp(game.launch);
     if (IN_ALLYSHELL && game.shellActivation) return this._launchApp(game);
     // Game mode: fade to black, silence the whole app (whatever Play Audio in
@@ -1046,7 +1057,6 @@ Are you sure you want to continue?`,
     // Play history is committed by the backend only after a real process is tracked.
     // the screen dissolves into black first (the menu, the wave and the music
     // fading out with it), and only then does everything stop and the game start
-    if (this._launching) return;
     this._appWatchOff && this._appWatchOff();   // (a program started before: the game's own watch from now on)
     this._launching = true;   // (no input meanwhile: see onInput)
     fb.classList.add("show");
@@ -1061,22 +1071,20 @@ Are you sure you want to continue?`,
       requestAnimationFrame(step);
       setTimeout(res, FADE + 300);   // (frames may be slow: never wait much longer)
     });
-    this._launching = false;
     this._stopGameMedia();
     this.audio.enabled = false; this.audio.musicEnabled = false;
-    this.audio.enterGame(); this._inGame = true; this.setLowPower(2);
+    this.audio.enterGame(); this._inGame = true; this._launching = false; this.setLowPower(2);
     music.forEach((a, i) => { a.volume = vols[i]; });   // (paused by enterGame; back at their volume for later)
     document.body.classList.add("in-game");
     // (the Music Player's sound graph, if it was used: stopped too, until the user is back)
     const tapCtx = this.musicPlayer?._tap?.ctx, tapWas = tapCtx && tapCtx.state === "running";
     if (tapWas) tapCtx.suspend().catch(() => {});
-    const r = await call("launch_game", { folder: game.folder, launch: game.launch, args: game.args || [] }).catch(() => null);
     let unlisten = null, armed = false, vis = null, onKey = null;
     const startedAt = performance.now();
     const restore = () => {
       if (!this._inGame) return;
-      window.removeEventListener("keydown", onKey, true);
-      document.removeEventListener("visibilitychange", vis);
+      if (onKey) window.removeEventListener("keydown", onKey, true);
+      if (vis) document.removeEventListener("visibilitychange", vis);
       if (unlisten) { try { unlisten(); } catch (e) {} }
       call("game_mode_end").catch(() => {});
       // (in the log: the page itself is back, not only the window)
@@ -1092,7 +1100,12 @@ Are you sure you want to continue?`,
       Promise.resolve(this._refreshGameColumn()).then(()=>this._refreshHomeColumn()).finally(() => this._onSelect());
     };
     this._gameRestore = restore;
+    const r = await call("launch_game", { folder: game.folder, launch: game.launch, args: game.args || [] }).catch(() => null);
+    if (this._gameRestore !== restore) return; // a fast exit already restored this launch
     if (!r || r.ok === false) { restore(); setTimeout(() => this.audio.play("error", 0.5), 300); return; }
+    // WebView2 receives explicit foreground and exit events from the native tracker.
+    // A launcher or another window being hidden is not a return to the XMB.
+    if (IN_ALLYSHELL) return;
     // The user back in the app: the backend tells (it hides the page once the
     // game's own window is in front, and shows it again when the window gets
     // the focus back: the page coming back into view ends game mode). The

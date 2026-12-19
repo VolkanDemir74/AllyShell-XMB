@@ -51,6 +51,8 @@ public partial class MainWindow : Window
     private bool _webFrontendInitialized;
     private bool _legacyInputEnabled;
     private bool _externalInputSuspended;
+    // Repeats are valid only for a press delivered during this foreground visit.
+    private readonly HashSet<string> _padPresses = [];
     private XInputGamepad? _pad;
     private string _selectedGamepadId = "auto";
 
@@ -63,6 +65,7 @@ public partial class MainWindow : Window
         _selectedItems = new int[_categories.Count];
         CategoryStrip.ItemsSource = _categories;
         Loaded += OnLoaded;
+        Deactivated += (_, _) => _padPresses.Clear();
         SizeChanged += (_, _) => PositionAxes(false);
     }
 
@@ -121,9 +124,15 @@ public partial class MainWindow : Window
 
     private void OnPad(string button) => Dispatcher.Invoke(() =>
     {
-        if (_externalInputSuspended) { HandleHomePad(button); return; }
+        if (_externalInputSuspended || (_webBridge?.HomeAvailable == true && !ShellHasForeground))
+        {
+            HandleHomePad(button);
+            return;
+        }
         if (button == "Guide") { ShowShellFromGuide(); return; }
-        if (_inTray || WindowState == WindowState.Minimized || RouteYouTubePad(button)) return;
+        if (!ShellHasForeground) return;
+        _padPresses.Add(button);
+        if (RouteYouTubePad(button)) return;
         if (_webFrontendReady && _webBridge is not null)
         {
             var action = MapPadButton(button);
@@ -152,7 +161,7 @@ public partial class MainWindow : Window
     {
         if (button == "Back") _homeBack = false;
         if (button == "Start") _homeStart = false;
-        if (_inTray || WindowState == WindowState.Minimized || YouTubeHost.IsVisible) return;
+        if (!_padPresses.Remove(button) || !ShellHasForeground || YouTubeHost.IsVisible) return;
         var action = MapPadButton(button);
         if (!_externalInputSuspended && _webFrontendReady && _webBridge is not null && action is not null)
             _ = _webBridge.EmitAsync("xmb-pad", new { released = action });
@@ -160,7 +169,7 @@ public partial class MainWindow : Window
 
     private void OnPadRepeat(string button) => Dispatcher.Invoke(() =>
     {
-        if (_inTray || WindowState == WindowState.Minimized || _externalInputSuspended || !_webFrontendReady || _webBridge is null) return;
+        if (!_padPresses.Contains(button) || !CanLaunchFromShell || !_webFrontendReady || _webBridge is null) return;
         if (button == "Guide" || RouteYouTubePad(button)) return;
         var action = MapPadButton(button);
         if (action is "left" or "right" or "up" or "down") _ = _webBridge.EmitAsync("xmb-pad", new { a = action, rep = true });

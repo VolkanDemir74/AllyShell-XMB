@@ -110,6 +110,15 @@ try
         direct.Artwork.PreviewVideo.Path == "https://example.org/clip.mp4" &&
         direct.Artwork.Cover.IsManual && ShortcutMedia.YouTubeId("https://youtu.be/ABCDEFGHIJK?t=3") == "ABCDEFGHIJK",
         "direct media, cover and YouTube short URL");
+    var moved = other.Category == "music" ? "home" : "music";
+    await repo.MoveMenuItemAsync(other.Id, moved);
+    other.Category = moved;
+    Check(JsonSerializer.Serialize((await repo.LoadAsync()).Single(x => x.Id == other.Id)) == JsonSerializer.Serialize(other),
+        "triangle move changes only category, preserving arguments and media");
+    await Reject(() => repo.MoveMenuItemAsync(direct.Id, "game"));
+    await Reject(() => repo.MoveMenuItemAsync(direct.Id, "settings"));
+    Check((await repo.LoadAsync()).Single(x => x.Id == direct.Id).Category == direct.Category,
+        "unsupported category leaves original intact");
     preview = await importer.PreviewAsync(web);
     await File.WriteAllTextAsync(AllyShellPaths.LibraryFile, "{");
     await Reject(() => importer.ConfirmAsync(preview.Token));

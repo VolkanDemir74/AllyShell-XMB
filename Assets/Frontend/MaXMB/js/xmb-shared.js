@@ -47,8 +47,6 @@ export const DRILL_STEP = 322 / 1920;     // further ancestors step left by this
 export const GHOST_DX = 152 / 1920;       // parent's other rows, right of its anchor
 export const DWELL_MS = 1200;
 export const IDLE_FADE_COLS = ["photo", "music", "video", "game", "network", "psn"];
-// fixed subsections at the top of the Photo / Video columns (before the media)
-export const FIXED_ITEMS = { photo: 3, video: 4 };
 export const HOME_DESC = "Play games and meet friends in PlayStation\u00aeHome,\nthe definitive social gaming network only on PlayStation\u00ae3 system.";
 // a game folder named any way as "PlayStation Home" (PlayStation®Home,
 // playstation_home, PS3 Home…) can be launched from PSN > PlayStation®Home
@@ -848,7 +846,7 @@ export function watchArtLoading(root, flat = null) {
 // Game icons come square (1:1) or wide (16:9): the icon's frame takes the
 // picture's shape (between the two) so it shows whole, never stretched or cut
 export function fitArtRatio(frame, w, h) {
-  if (!frame || !w || !h) return;
+  if (!frame || !w || !h || frame.classList.contains("shortcut-art")) return;
   const ar = Math.max(1, Math.min(16 / 9, w / h));
   // (the item knows its icon's shape too: its title keeps one place beside it, see styles.css)
   const item = frame.closest(".item");

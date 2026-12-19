@@ -50,6 +50,8 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
     private readonly SemaphoreSlim _settingsGate = new(1, 1);
     private readonly object _logLock = new();
     private CancellationTokenSource? _launchCancellation;
+    private bool _launchPending;
+    private string? _activeGameId;
     private ProgramReturn? _program;
     internal bool ReturnFromProgram()
     {
@@ -257,12 +259,24 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
                 return await ListMenuItemsAsync();
             case "menu_item_save":
                 return await SaveMenuItemAsync(args);
+            case "menu_item_move":
+                await _library.MoveMenuItemAsync(args["id"]?.GetValue<string>() ?? "", args["category"]?.GetValue<string>() ?? "");
+                return new { ok = true };
             case "menu_item_delete":
                 return await DeleteMenuItemAsync(args);
             case "menu_item_launch":
-                return await LaunchMenuItemAsync(args);
+            case "open_web_app":
             case "launch_game":
-                return await LaunchGameAsync(args);
+                // WebView messages interleave at the first await, including the library read.
+                if (_launchPending || _program != null || (window is MainWindow host && !host.CanLaunchFromShell))
+                    return new { ok = false, error = "Başka bir uygulama etkin." };
+                _launchPending = true;
+                try
+                {
+                    if (command == "open_web_app") return OpenWebApp(args);
+                    return command == "launch_game" ? await LaunchGameAsync(args) : await LaunchMenuItemAsync(args);
+                }
+                finally { _launchPending = false; }
             case "game_scrape":
                 return await ScrapeGameAsync(args);
             case "game_art_steam":
@@ -303,8 +317,6 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
             case "system_action":
                 RunSystemAction(args["action"]?.GetValue<string>() ?? "");
                 return null;
-            case "open_web_app":
-                return OpenWebApp(args);
             case "youtube_open":
                 ((MainWindow)window).OpenYouTube();
                 return null;
@@ -725,9 +737,7 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         if (item.Kind is ShortcutKind.WebUrl or ShortcutKind.ChromeApp)
             return OpenWebApp(new JsonObject { ["url"] = item.Target });
         if (!IsGameCategory(item.Category) || item.UsesShellActivation()) return StartProgram(item);
-        _launchCancellation?.Cancel(); _launchCancellation = new CancellationTokenSource();
-        _ = TrackGameAsync(item, _launchCancellation.Token);
-        return new { ok = true };
+        return StartGame(item);
     }
 
     private static string? PreferredArtwork(string entryId, string slot, string? fallback)
@@ -1277,8 +1287,21 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         if (entry.Kind is ShortcutKind.WebUrl or ShortcutKind.ChromeApp)
             return OpenWebApp(new JsonObject { ["url"] = entry.Target });
         if (entry.UsesShellActivation() || args["program"]?.GetValue<bool>() == true) return StartProgram(entry);
-        _launchCancellation?.Cancel();
+        return StartGame(entry);
+    }
+
+    private object StartGame(LibraryEntry entry)
+    {
+        if (_program != null || window is MainWindow shell && !shell.CanLaunchFromShell)
+            return new { ok = false, error = "AllyShell ön planda değil." };
+        if (_launchCancellation != null)
+        {
+            if (entry.Id == _activeGameId && window is MainWindow main && main.ResumeTrackedGame())
+                return new { ok = true };
+            return new { ok = false, error = "Bir oyun zaten çalışıyor." };
+        }
         _launchCancellation = new CancellationTokenSource();
+        _activeGameId = entry.Id;
         _ = TrackGameAsync(entry, _launchCancellation.Token);
         return new { ok = true };
     }
@@ -1286,16 +1309,33 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
     private async Task TrackGameAsync(LibraryEntry entry, CancellationToken token)
     {
         HomeAvailable = true;
-        SetExternalSuspended(true);
-        await EmitAsync("external-state", new { running = true });
         var ok = false;
-        try { ok = await _session.LaunchAndTrackAsync(entry, token); }
+        try
+        {
+            SetExternalSuspended(true);
+            await EmitAsync("external-state", new { running = true });
+            ok = await _session.LaunchAndTrackAsync(entry, token);
+        }
         catch (Exception ex) { Debug.WriteLine($"Game session failed: {ex.Message}"); }
         finally
         {
             HomeAvailable = false;
-            try { await RestoreWindowAsync(); } catch (Exception ex) { Debug.WriteLine($"Window restore failed: {ex.Message}"); SetExternalSuspended(false); }
-            await EmitAsync("game-exited", new { ok });
+            try
+            {
+                if (!token.IsCancellationRequested && !window.Dispatcher.HasShutdownStarted)
+                {
+                    if (window is not MainWindow main || main.GameOwnsInput) await RestoreWindowAsync();
+                    await EmitAsync("game-exited", new { ok });
+                }
+            }
+            catch (Exception ex) { Debug.WriteLine($"Window restore failed: {ex.Message}"); }
+            finally
+            {
+                SetExternalSuspended(false);
+                _launchCancellation?.Dispose();
+                _launchCancellation = null;
+                _activeGameId = null;
+            }
         }
     }
 
@@ -1330,7 +1370,8 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
 
     private object StartProgram(LibraryEntry item, bool webApp = false)
     {
-        if (_program != null || HomeAvailable) return new { ok = false, error = "Another session is active." };
+        if (_program != null || _launchCancellation != null || window is MainWindow shell && !shell.CanLaunchFromShell)
+            return new { ok = false, error = "Another session is active." };
         var program = new ProgramReturn(window);
         try
         {
@@ -1387,13 +1428,13 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
     {
         await window.Dispatcher.InvokeAsync(() =>
         {
+            if (window is MainWindow shell && !shell.CanActivateAfterGame()) return;
             window.Show();
             if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Maximized;
             window.Activate();
             webView.Focus();
         });
         await EmitAsync("external-state", new { running = false });
-        SetExternalSuspended(false);
     }
 
     private static string? FindBrowser()

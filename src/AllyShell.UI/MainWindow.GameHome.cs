@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Threading;
 
 namespace AllyShell.UI;
 
@@ -12,12 +13,73 @@ public partial class MainWindow
     private GameHomeWindow? _home;
     private HwndSource? _homeSource;
     private const int HomeHotKey = 0x414C;
+    private readonly DispatcherTimer _gameFocus = new() { Interval = TimeSpan.FromMilliseconds(150) };
+    private nint _lastGameWindow;
+    private long _launchStarted;
+    private bool ShellHasForeground => !_inTray && IsVisible && IsEnabled && IsActive &&
+        WindowState != WindowState.Minimized && HomeNative.GetForegroundWindow() == new WindowInteropHelper(this).Handle;
+    internal bool CanLaunchFromShell => !_externalInputSuspended && ShellHasForeground;
+    internal bool GameOwnsInput => _externalInputSuspended;
+
+    // The game may have exited while the user was working in another app.
+    // Restore the XMB state in all cases, but leave that app in front.
+    internal bool CanActivateAfterGame()
+    {
+        if (_inTray || AllowExit) return false;
+        var front = HomeNative.GetForegroundWindow();
+        return front == 0 || front == _lastGameWindow || front == HomeNative.GetShellWindow() ||
+            front == new WindowInteropHelper(this).Handle ||
+            (_home != null && front == new WindowInteropHelper(_home).Handle);
+    }
+
+    private bool IsTrackedWindow(nint handle) => handle != 0 &&
+        HomeNative.GetWindowThreadProcessId(handle, out var pid) != 0 && _webBridge?.IsHomeTarget(pid) == true;
+
+    // Window focus and the lifetime of a game are separate. A Steam splash
+    // disappearing must not wake the XMB before the game has had focus.
+    private void CheckGameFocus(object? sender, EventArgs e)
+    {
+        if (_home != null || _webBridge?.HomeAvailable != true) return;
+        var foreground = HomeNative.GetForegroundWindow();
+        if (IsTrackedWindow(foreground))
+        {
+            _lastGameWindow = foreground;
+            SwitchGameInput(true);
+        }
+        // A launcher can fail or reuse an existing process. Do not leave a
+        // foreground XMB black for the entire process discovery timeout.
+        else if (ShellHasForeground && (_lastGameWindow != 0 || Environment.TickCount64 - _launchStarted >= 6000))
+            SwitchGameInput(false);
+    }
+
+    private void SwitchGameInput(bool playing)
+    {
+        if (_externalInputSuspended == playing) return;
+        _padPresses.Clear();
+        _homeBack = _homeStart = false;
+        _externalInputSuspended = playing;
+        if (!playing) FocusShellContent();
+        _ = _webBridge?.EmitAsync("external-state", new { running = playing });
+    }
+
+    internal bool ResumeTrackedGame()
+    {
+        if (!CanLaunchFromShell || !IsTrackedWindow(_lastGameWindow)) return false;
+        if (HomeNative.IsIconic(_lastGameWindow)) HomeNative.ShowWindow(_lastGameWindow, 9); // SW_RESTORE
+        if (HomeNative.GetForegroundWindow() != _lastGameWindow && !HomeNative.SetForegroundWindow(_lastGameWindow)) return false;
+        SwitchGameInput(true);
+        return true;
+    }
 
     private void SetExternalInput(bool suspended)
     {
         _externalInputSuspended = suspended;
+        _padPresses.Clear();
         _homeStart = _homeBack = false;
         _nextGuidePress = 0;
+        _gameFocus.Stop();
+        _gameFocus.Tick -= CheckGameFocus;
+        _lastGameWindow = 0;
         if (!suspended)
         {
             _home?.Close();
@@ -28,6 +90,12 @@ public partial class MainWindow
                 _homeSource = null;
             }
             return;
+        }
+        if (_webBridge?.HomeAvailable == true)
+        {
+            _launchStarted = Environment.TickCount64;
+            _gameFocus.Tick += CheckGameFocus;
+            _gameFocus.Start();
         }
         // Ctrl + Alt + Home, no repeat. Leave existing system bindings alone.
         if (_webBridge?.HomeAvailable == true && _homeSource == null && PresentationSource.FromVisual(this) is HwndSource source &&
@@ -66,8 +134,18 @@ public partial class MainWindow
         }
         if (button == "Back") _homeBack = true;
         else if (button == "Start") _homeStart = true;
-        else { _home?.HandleButton(button); return; }
-        if (_homeBack && _homeStart && _webBridge?.ReturnFromProgram() != true) ToggleHome();
+        else
+        {
+            if (_home is { } menu && HomeNative.GetForegroundWindow() == new WindowInteropHelper(menu).Handle)
+                menu.HandleButton(button);
+            return;
+        }
+        if (_homeBack && _homeStart && _webBridge?.ReturnFromProgram() != true)
+        {
+            // Background polling also synthesizes Guide for this same chord.
+            _nextGuidePress = Environment.TickCount64 + 250;
+            ToggleHome();
+        }
     }
 
     private void ToggleHome()
@@ -76,6 +154,8 @@ public partial class MainWindow
         var target = HomeNative.GetForegroundWindow();
         if (target == 0 || HomeNative.GetWindowThreadProcessId(target, out var pid) == 0 ||
             _webBridge?.IsHomeTarget(pid) != true) return;
+        _lastGameWindow = target;
+        SwitchGameInput(true);
 
         var menu = _home = new GameHomeWindow();
         menu.SourceInitialized += (_, _) =>
@@ -101,6 +181,8 @@ public partial class MainWindow
         };
         menu.Show();
         menu.Activate();
+        if (HomeNative.GetForegroundWindow() == target)
+            ActivateShell(new WindowInteropHelper(menu).Handle, target);
     }
 
     private static class HomeNative
@@ -110,7 +192,10 @@ public partial class MainWindow
         [DllImport("user32.dll")] internal static extern bool RegisterHotKey(nint hwnd, int id, uint modifiers, uint key);
         [DllImport("user32.dll")] internal static extern bool UnregisterHotKey(nint hwnd, int id);
         [DllImport("user32.dll")] internal static extern nint GetForegroundWindow();
+        [DllImport("user32.dll")] internal static extern nint GetShellWindow();
         [DllImport("user32.dll")] internal static extern bool SetForegroundWindow(nint hwnd);
+        [DllImport("user32.dll")] internal static extern bool IsIconic(nint hwnd);
+        [DllImport("user32.dll")] internal static extern bool ShowWindow(nint hwnd, int command);
         [DllImport("user32.dll")] internal static extern uint GetWindowThreadProcessId(nint hwnd, out int pid);
         [DllImport("user32.dll")] internal static extern bool PostMessage(nint hwnd, uint message, nint w, nint l);
         [DllImport("user32.dll")] internal static extern nint MonitorFromWindow(nint hwnd, uint flags);

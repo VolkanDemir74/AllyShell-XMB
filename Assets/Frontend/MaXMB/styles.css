@@ -144,6 +144,10 @@ body.no-user .infobox.has-battery .ib-box { width: calc(21.4vw + 13vh); }
 .bg-layer { position: absolute; inset: 0; background-size: cover; background-position: center;
   opacity: 0; transition: opacity 0.7s ease, transform .22s ease; z-index: -1; }
 .bg-layer.show { opacity: 1; }
+.bg-layer.shortcut-bg::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(90deg, #050b1638, #050b168c 28%, #050b167d 53%, #050b1614 92%);
+}
 body.game-ambient #xmb > :not(.bg-layer), body.game-ambient #infobox {
   animation: game-ambient-fade 850ms ease both;
   pointer-events: none !important;
@@ -515,6 +519,18 @@ body.gm-sub .item-setval, .item.gm-open .item-setval, .item.gm-band .item-setval
    (Game capture). A game with no artwork shows the plain translucent frame. */
 .art-frame { width: 7.5vw; aspect-ratio: 16 / 9; overflow: hidden; position: relative; transition: width 0.24s ease; }
 .item.sel .art-frame { width: 16.56vw; }
+/* A service logo and its clip share one slot. Never let the logo show
+   through the letterbox bars, or change row geometry when a clip loads. */
+.item-shortcut .art-frame.shortcut-art { width: min(6.6vw, 10.7vh); }
+.item-shortcut.sel .art-frame.shortcut-art { width: min(16.56vw, 27vh); }
+.shortcut-art .art-img { transition: opacity .24s ease; }
+.shortcut-art:has(.preview-vid.ready) .art-img { opacity: 0; }
+.item-shortcut .item-label { filter: drop-shadow(0 1px 3px #000b); }
+body:has(#sidemenu.show) .item-shortcut.sel .d-sub { max-width: 23.5vw; }
+.item-shortcut .d-sub {
+  margin-top: .18vh; line-height: 1.35; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+}
 /* a game icon that isn't 16:9 (a square one, say): the frame takes the
    picture's own shape (--ar, between 1:1 and 16:9) at the same height, so it's
    never stretched or cut; wider pictures stay in the 16:9 frame, whole */

@@ -439,7 +439,7 @@ window.addEventListener("contextmenu", (e) => {
 // item 2: help the webview see the controller. Some WebView2 builds only
 // enumerate a pad after a gamepadconnected event or a focus change, so listen
 // for connection and make sure the window/webview holds focus.
-window.addEventListener("gamepadconnected", () => { Input.lastKind = "controller"; try { window.focus(); } catch (e) {} });
+window.addEventListener("gamepadconnected", () => { Input.lastKind = "controller"; });
 window.addEventListener("load", () => { try { window.focus(); } catch (e) {} });
 window.addEventListener("pointerdown", () => { try { window.focus(); } catch (e) {} });
 
@@ -470,6 +470,12 @@ function hatDir(v) {
 
 let _hadPad = null;
 const _inputBarrier = new Set();
+let padEpoch = 0;
+function resetPadInput() {
+  padEpoch++;
+  _inputBarrier.clear();
+}
+window.addEventListener("blur", resetPadInput);
 // While the Internet Browser is up, LibreWolf is the foreground window and the
 // webview's Gamepad API goes quiet, so the backend reads the controller
 // natively and forwards every press as an "xmb-pad" event (and drives the
@@ -489,6 +495,7 @@ listen("tray-state", (hidden) => {
   xmb.setLowPower(hidden ? 2 : 0);
 });
 listen("external-state", (p) => {
+  resetPadInput();
   const running = !!p?.running;
   // Programs can reuse background processes. Keep the menu painted for
   // Alt+Tab and suppress input separately from the game's black overlay.
@@ -517,6 +524,8 @@ listen("xmb-pad", async (p) => {
   if (p.exit) { if (xmb.browserActive) xmb.exitBrowser(); return; }
   if (p.screenshot) { xmb.screenshot(); return; }
   if (p.released) { _inputBarrier.delete(p.released); return; }
+  if (xmb.inputSuspended || xmb._inTray || document.hidden ||
+      (window.__ALLY_SHELL__ && !document.hasFocus())) return;
   // the right stick, read natively while the browser is up: the on-screen keyboard moves
   if (p.rs) { if (xmb.browserActive && OnScreenKeyboard.active) OnScreenKeyboard.active.onRightStick(p.rs[0], p.rs[1]); return; }
   if (!p.a || _inputBarrier.has(p.a)) return;
@@ -543,9 +552,12 @@ listen("xmb-pad", async (p) => {
   Input.lastKind = p.kb ? "keyboard" : "controller";
   _lastHostInput = { action: p.a, at: performance.now() };
   window.__allyInputAction = `gamepad:${p.a}`;
-  await audio.unlock();
-  dispatch(p.a);
-  window.__allyInputAction = null;
+  const epoch = padEpoch;
+  try {
+    await audio.unlock();
+    if (epoch === padEpoch && !xmb.inputSuspended && !xmb._inTray &&
+        (!window.__ALLY_SHELL__ || document.hasFocus())) dispatch(p.a);
+  } finally { window.__allyInputAction = null; }
 });
 // PlayStation controllers read natively by the backend (DualShock 3 / 4,
 // DualSense; hidpad.rs). Turned into a standard-layout gamepad so the code
