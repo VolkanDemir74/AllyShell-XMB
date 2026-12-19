@@ -225,9 +225,9 @@ export const SettingsMethods = {
       { kind: "action", act: "gamepad_select", title: "Controller Selection", icon: SI,
         sub: "Choose a controller. For DualShock 4 or DualSense, choose Direct to use it without Steam Input." },
       { kind: "setting", ctl: "guideshell", title: "PS / Xbox Button - Show AllyShell", icon: SI,
-        sub: "Bring AllyShell to the front. Pressing again keeps it open." },
+        sub: "Bring AllyShell back from the tray or an app. On ROG Ally, press View + Menu together." },
       { kind: "setting", ctl: "guidehome", title: "PS / Xbox Button - HOME Menu", icon: SI,
-        sub: "Open HOME during games. Turn off if Steam Big Picture or Xbox Game Bar also opens. Start + Back still works." },
+        sub: "Open HOME during games. View + Menu (Back + Start) works even when the PS / Xbox button is disabled." },
       { kind: "setting", ctl: "vkb", title: "On-Screen Keyboard", icon: SI },
       { kind: "action", act: "keybinds", title: "Change Keybinds", icon: SI },
     ];

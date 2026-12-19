@@ -48,6 +48,20 @@ public sealed class LibraryEntry
     public LaunchBehavior LaunchBehavior { get; set; } = LaunchBehavior.HideAndReturn;
     public ArtworkSet Artwork { get; set; } = new();
 
+    // A Windows app link may be stored in Games (the editor's default).
+    // Shortcuts launched by Explorer often have no matching child process in
+    // the link's folder. Keep explicit game process bindings intact.
+    public bool UsesShellActivation()
+    {
+        if (!string.IsNullOrWhiteSpace(ProcessName)) return false;
+        var target = Target?.Trim().Trim('"') ?? "";
+        return Kind == ShortcutKind.Lnk || target.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) ||
+            target.StartsWith("netflix:", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(Path.GetFileName(target), "Netflix.exe", StringComparison.OrdinalIgnoreCase) ||
+            target.StartsWith("shell:AppsFolder", StringComparison.OrdinalIgnoreCase) ||
+            (Arguments?.Contains("shell:AppsFolder", StringComparison.OrdinalIgnoreCase) ?? false);
+    }
+
     // Availability is checked on each scan. A missing drive must not change IsHidden.
     public bool IsGameExecutableMissing()
     {

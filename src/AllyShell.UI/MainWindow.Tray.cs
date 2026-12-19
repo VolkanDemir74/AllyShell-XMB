@@ -68,7 +68,12 @@ public partial class MainWindow
 
     internal void ShowShell()
     {
-        if (AllowExit || _externalInputSuspended || !IsEnabled) return;
+        if (AllowExit || !IsEnabled) return;
+        if (_externalInputSuspended)
+        {
+            _webBridge?.ReturnFromProgram();
+            return;
+        }
         var window = new WindowInteropHelper(this);
         var foreground = HomeNative.GetForegroundWindow();
         if (IsVisible && WindowState != WindowState.Minimized && foreground == window.Handle) return;

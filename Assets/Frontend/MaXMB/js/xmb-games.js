@@ -1028,6 +1028,8 @@ Are you sure you want to continue?`,
     window.addEventListener("blur", onBlur); window.addEventListener("focus", onFocus);
   },
   async _launch(game) {
+    if (IN_ALLYSHELL && /^https?:\/\//i.test(game.launch)) return this._openWebApp(game.launch);
+    if (IN_ALLYSHELL && game.shellActivation) return this._launchApp(game);
     // Game mode: fade to black, silence the whole app (whatever Play Audio in
     // Background says) and stop everything (wave, animations, videos, icon
     // loading, controller reading); the app stays full screen behind the game.

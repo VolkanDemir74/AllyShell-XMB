@@ -502,7 +502,10 @@ listen("tray-state", (hidden) => {
 });
 listen("external-state", (p) => {
   const running = !!p?.running;
-  document.body.classList.toggle("in-game", running);
+  // Programs can reuse background processes. Keep the menu painted for
+  // Alt+Tab and suppress input separately from the game's black overlay.
+  xmb._externalProgram = running && !!p?.program;
+  document.body.classList.toggle("in-game", running && !p?.program);
   if (running) { audio.enterGame(); xmb.setLowPower(2); }
   else { xmb.restoreGameMode(); audio.leaveGame(); xmb.setLowPower(0); }
 });
@@ -617,7 +620,7 @@ function updateMotion(s) {
 }
 function pollGamepad() {
   // game mode: the controller belongs to the game, nothing is read
-  if (document.body.classList.contains("in-game")) { setTimeout(pollGamepad, 500); return; }
+  if (xmb._externalProgram || document.body.classList.contains("in-game")) { setTimeout(pollGamepad, 500); return; }
   try { readGamepad(); } catch (e) { console.error("gamepad", e); }
   // always re-arm, even after an error; a page that's hidden (covered by
   // another window that just closed) gets no animation frames, so a timer

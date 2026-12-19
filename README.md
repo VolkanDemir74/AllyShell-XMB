@@ -20,11 +20,17 @@ The project is primarily developed for handheld Windows PCs such as the ASUS ROG
 
 ## Updates
 
-Download [AllyShell-win-x64.zip](https://github.com/VolkanDemir74/AllyShell-XMB/releases/latest/download/AllyShell-win-x64.zip), extract it into a writable folder and run `AllyShell.UI.exe`. Builds predating the updater require this first manual install.
+Download [AllyShell-Setup.exe](https://github.com/VolkanDemir74/AllyShell-XMB/releases/latest/download/AllyShell-Setup.exe). Exit AllyShell from the system tray, run the installer, choose **Kur**, then **Başlat**. The installer contains the full Windows x64 application and .NET runtime. It installs under `%LOCALAPPDATA%\Programs\AllyShell` and creates desktop and Start menu shortcuts. User settings and game data remain in `%LOCALAPPDATA%\AllyShell`.
 
 After the intro AllyShell checks GitHub for the latest stable release. A failed background check stays silent. To check manually, open **Settings → Yazılım Hakkında → Güncellemeleri Kontrol Et**. Choose **Güncelle** with left/right and A, or press B to defer. You can cancel while downloading. The package is checked against the GitHub asset size and SHA-256 digest, then installed after AllyShell closes. AllyShell restarts automatically. Keep the device powered on until it returns.
 
-For each release, raise the three-part version in `AllyShell.UI.csproj`, tag the same source as `vX.Y.Z`, and attach the complete self-contained publish as `AllyShell-win-x64.zip` with the executable at the archive root. Run `dotnet run --project tests/UpdateChecks -c Release -- artifacts/AllyShell-win-x64.zip X.Y.Z` to check the package before publishing.
+For each release, raise the three-part version in `AllyShell.UI.csproj` and tag the same source as `vX.Y.Z`. Attach `AllyShell-Setup.exe` for manual installation and keep `AllyShell-win-x64.zip` as the payload for the in-app updater. The updater requires this exact ZIP name and the executable at its root.
+
+## Returning to the menu
+
+On a ROG Ally in gamepad mode, press **View + Menu** together. The shortcut opens HOME in a tracked game, returns to AllyShell from an external program, or brings it back from the tray when the system-button shortcut is enabled. Pressing View alone keeps its normal function. Returning to AllyShell leaves the external program running.
+
+Windows app shortcuts and browser apps keep the XMB available in Alt+Tab. Returning focus to AllyShell restores input without waiting for a background process to exit. For a game that needs in-game HOME and process tracking, add its game executable or use a Steam game entry.
 
 ## Game theme music
 
@@ -54,7 +60,7 @@ Create the clean self-contained Windows publish with:
 
 ```powershell
 dotnet publish .\src\AllyShell.UI\AllyShell.UI.csproj `
-  -c Release -r win-x64 --self-contained true `
+  -c Release -r win-x64 --self-contained true -p:DebugType=None -p:DebugSymbols=false `
   -o .\artifacts\AllyShell-win-x64
 ```
 
@@ -62,15 +68,13 @@ The repository policy allows only the full publish directory above. Delta packag
 
 ## Installer
 
-The installer project embeds `artifacts/AllyShell-win-x64.zip` and produces `AllyShell-Setup.exe`:
+After checking the clean publish for personal or runtime data, package it with PowerShell 7:
 
 ```powershell
-Compress-Archive -Path .\artifacts\AllyShell-win-x64\* `
-  -DestinationPath .\artifacts\AllyShell-win-x64.zip -Force
-
-dotnet publish .\installer\AllyShell.Installer\AllyShell.Installer.csproj `
-  -c Release -r win-x64 --self-contained true
+./scripts/Package-Setup.ps1
 ```
+
+The script builds a single self-contained `artifacts/AllyShell-Setup.exe`. It verifies the embedded ZIP and tests installation and reinstallation in an isolated temporary folder. It leaves the clean application publish intact.
 
 ## User data and credentials
 

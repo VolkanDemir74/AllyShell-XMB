@@ -14,6 +14,16 @@ public sealed class GameSessionService
         State == GameSessionState.Running && _tracked?.Any(p => p.Id == id && !p.HasExited) == true;
     public event Action<GameSessionState>? StateChanged;
     public TimeSpan LaunchTimeout { get; set; }=TimeSpan.FromSeconds(60);
+    public static async Task RecordProgramAsync(string id, TimeSpan elapsed)
+    {
+        var records = await AtomicJsonStore.LoadAsync(AllyShellPaths.PlaytimeFile, () => new List<PlaytimeRecord>());
+        var record = records.FirstOrDefault(x => x.EntryId == id);
+        if (record == null) records.Add(record = new PlaytimeRecord { EntryId = id });
+        record.LastPlayed = DateTimeOffset.Now - elapsed;
+        record.SessionCount++;
+        record.TotalSeconds += Math.Max(0, (long)elapsed.TotalSeconds);
+        await AtomicJsonStore.SaveAsync(AllyShellPaths.PlaytimeFile, records);
+    }
     public async Task<bool> LaunchAndTrackAsync(LibraryEntry entry,CancellationToken token)
     {
         if(State is not GameSessionState.Idle and not GameSessionState.Failed)return false;

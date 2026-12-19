@@ -1248,7 +1248,7 @@ export class Xmb {
     return r;
   }
   _busyWaitsForUser() {
-    return !!(this.overlay || this._placing || Input.picking || this._launching || this._inGame || this._browserActive
+    return !!(this.overlay || this._placing || Input.picking || this._launching || this._inGame || this._externalProgram || this._browserActive
       || this._signingIn || this._preloadState === "loading" || this.locked);
   }
   _busyPump() {

@@ -72,7 +72,7 @@ public sealed partial class XInputGamepad
         {
             var background = BackgroundMode;
             var now = ReadButtons();
-            if (background) now &= Buttons.Guide;
+            if (background) now = BackgroundButtons(now);
             if (!background && _stick != default) RightStickMoved?.Invoke(_stick.X, _stick.Y);
             foreach (var b in ButtonValues) if (b != 0)
             {
@@ -95,6 +95,15 @@ public sealed partial class XInputGamepad
             _last = now;
             await Task.Delay(background ? 60 : 12, token).ConfigureAwait(false);
         }
+    }
+
+    // View + Menu substitutes for Guide on handhelds without a dedicated
+    // system button. Keep the two physical buttons latched until release so
+    // waking from the tray doesn't deliver Start or Back to the XMB.
+    private static Buttons BackgroundButtons(Buttons buttons)
+    {
+        const Buttons chord = Buttons.Back | Buttons.Start;
+        return (buttons & chord) == chord ? chord | Buttons.Guide : buttons & (chord | Buttons.Guide);
     }
 
     // Steam Input exposes a DualShock 4 as a virtual XInput controller. It is

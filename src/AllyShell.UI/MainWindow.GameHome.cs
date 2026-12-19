@@ -52,6 +52,11 @@ public partial class MainWindow
     {
         if (button == "Guide")
         {
+            if (_webBridge?.HomeAvailable != true)
+            {
+                if (_guideShell) _webBridge?.ReturnFromProgram();
+                return;
+            }
             // A virtual pad can report the same press slightly later.
             var now = Environment.TickCount64;
             if (!GuideHomeEnabled || now < _nextGuidePress) return;
@@ -62,7 +67,7 @@ public partial class MainWindow
         if (button == "Back") _homeBack = true;
         else if (button == "Start") _homeStart = true;
         else { _home?.HandleButton(button); return; }
-        if (_homeBack && _homeStart) ToggleHome();
+        if (_homeBack && _homeStart && _webBridge?.ReturnFromProgram() != true) ToggleHome();
     }
 
     private void ToggleHome()

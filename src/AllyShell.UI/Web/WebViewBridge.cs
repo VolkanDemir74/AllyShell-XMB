@@ -48,6 +48,13 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
     private readonly SemaphoreSlim _settingsGate = new(1, 1);
     private readonly object _logLock = new();
     private CancellationTokenSource? _launchCancellation;
+    private ProgramReturn? _program;
+    internal bool ReturnFromProgram()
+    {
+        if (_program is not { } program) return false;
+        program.Return();
+        return true;
+    }
     private CancellationTokenSource? _scrapeCancellation;
     private readonly object _scrapeLock = new();
     private object _scrapeStatus = new { running = false };
@@ -580,6 +587,7 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
                 id = "manual-" + entry.Id, libraryId = entry.Id, folder = entry.Id, title = entry.Name,
                 created = "", size = "", version = "", starts = "", isDisc = false,
                 console = entry.Platform ?? "PC", titleId = "", launch = entry.Target,
+                shellActivation = entry.UsesShellActivation(),
                 steamAppId = entry.SteamAppId, args = SplitArguments(entry.Arguments),
                 icon = AssetUri(entry.Artwork.Icon.Path ?? entry.Artwork.Cover.Path),
                 background = AssetUri(entry.Artwork.Hero.Path), preview = AssetUri(entry.Artwork.PreviewVideo.Path),
@@ -675,8 +683,9 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         var item = (await _library.LoadAsync()).FirstOrDefault(x => x.Id == id) ?? throw new InvalidOperationException("Menu item was not found.");
         if (item.Kind is ShortcutKind.WebUrl or ShortcutKind.ChromeApp)
             return OpenWebApp(new JsonObject { ["url"] = item.Target });
+        if (!IsGameCategory(item.Category) || item.UsesShellActivation()) return StartProgram(item);
         _launchCancellation?.Cancel(); _launchCancellation = new CancellationTokenSource();
-        _ = TrackGameAsync(item, _launchCancellation.Token, IsGameCategory(item.Category));
+        _ = TrackGameAsync(item, _launchCancellation.Token);
         return new { ok = true };
     }
 
@@ -1040,7 +1049,7 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
 
     private void ShutdownApplication()
     {
-        _scrapeCancellation?.Cancel(); _launchCancellation?.Cancel(); SetExternalSuspended(true);
+        _scrapeCancellation?.Cancel(); _launchCancellation?.Cancel(); _program?.Return(); SetExternalSuspended(true);
         window.Dispatcher.BeginInvoke(async () => { try { await EmitAsync("app-shutdown", new { }); } catch { } try { webView.Dispose(); } catch { } Application.Current.Shutdown(); });
     }
 
@@ -1184,15 +1193,18 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
             Name = Path.GetFileNameWithoutExtension(target), Target = target, Arguments = arguments,
             WorkingDirectory = Directory.Exists(folder) ? folder : null, Kind = ShortcutKind.Uri
         };
+        if (entry.Kind is ShortcutKind.WebUrl or ShortcutKind.ChromeApp)
+            return OpenWebApp(new JsonObject { ["url"] = entry.Target });
+        if (entry.UsesShellActivation() || args["program"]?.GetValue<bool>() == true) return StartProgram(entry);
         _launchCancellation?.Cancel();
         _launchCancellation = new CancellationTokenSource();
-        _ = TrackGameAsync(entry, _launchCancellation.Token, args["program"]?.GetValue<bool>() != true);
+        _ = TrackGameAsync(entry, _launchCancellation.Token);
         return new { ok = true };
     }
 
-    private async Task TrackGameAsync(LibraryEntry entry, CancellationToken token, bool game)
+    private async Task TrackGameAsync(LibraryEntry entry, CancellationToken token)
     {
-        HomeAvailable = game;
+        HomeAvailable = true;
         SetExternalSuspended(true);
         await EmitAsync("external-state", new { running = true });
         var ok = false;
@@ -1228,27 +1240,64 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         if (browser is null) return new { ok = false, error = "Google Chrome or Microsoft Edge was not found" };
         var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AllyShell", "WebApps");
         Directory.CreateDirectory(profile);
-        var psi = new ProcessStartInfo(browser,
-            $"--app=\"{url.AbsoluteUri}\" --start-fullscreen --user-data-dir=\"{profile}\"")
-        { UseShellExecute = true };
-        try
+        return StartProgram(new LibraryEntry
         {
-            var process = Process.Start(psi);
-            if (process is null) return new { ok = false, error = "Browser could not be started" };
-            _ = TrackExternalAppAsync(process);
-            return new { ok = true };
-        }
-        catch (Exception ex) { return new { ok = false, error = ex.Message }; }
+            Target = browser,
+            Arguments = $"--app=\"{url.AbsoluteUri}\" --start-fullscreen --user-data-dir=\"{profile}\""
+        }, webApp: true);
     }
 
-    private async Task TrackExternalAppAsync(Process process)
+    private object StartProgram(LibraryEntry item, bool webApp = false)
     {
-        try { await Task.Run(() => process.WaitForInputIdle(5000)); } catch { }
-        SetExternalSuspended(true);
-        await EmitAsync("external-state", new { running = true });
-        await window.Dispatcher.InvokeAsync(window.Hide);
-        try { await process.WaitForExitAsync(); } catch { }
-        finally { await RestoreWindowAsync(); await EmitAsync("game-exited", new { ok=true }); }
+        if (_program != null || HomeAvailable) return new { ok = false, error = "Another session is active." };
+        var program = new ProgramReturn(window);
+        try
+        {
+            // Shell shortcuts and Chromium can hand off to an existing process.
+            // Its lifetime is unrelated to the window the user just opened.
+            using var process = Process.Start(new ProcessStartInfo(item.Target)
+            {
+                Arguments = item.Arguments ?? "", WorkingDirectory = item.WorkingDirectory ?? "",
+                UseShellExecute = true
+            });
+            _program = program;
+            _ = TrackProgramAsync(program, webApp ? null : item.Id);
+            return new { ok = true };
+        }
+        catch (Exception ex)
+        {
+            program.Dispose();
+            return new { ok = false, error = ex.Message };
+        }
+    }
+
+    private async Task TrackProgramAsync(ProgramReturn program, string? entryId)
+    {
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            SetExternalSuspended(true);
+            await EmitAsync("external-state", new { running = true, program = true });
+            await program.WaitAsync();
+        }
+        catch (Exception ex) { Debug.WriteLine(ex); }
+        finally
+        {
+            program.Dispose();
+            _program = null;
+            SetExternalSuspended(false);
+            if (!window.Dispatcher.HasShutdownStarted && window is MainWindow { AllowExit: false } shell)
+            {
+                await EmitAsync("external-state", new { running = false, program = true });
+                shell.ShowShell();
+                webView.Focus();
+                if (entryId != null && program.LeftShell)
+                {
+                    try { await GameSessionService.RecordProgramAsync(entryId, Stopwatch.GetElapsedTime(started)); }
+                    catch (Exception ex) { Debug.WriteLine(ex); }
+                }
+            }
+        }
     }
 
     private void SetExternalSuspended(bool suspended) => ExternalInputSuspensionChanged?.Invoke(suspended);
