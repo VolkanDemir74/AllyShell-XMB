@@ -1,3 +1,4 @@
+import { Confirmation } from "./ui-confirm.js";
 import { call, listen } from "./api.js";
 
 const megabytes = bytes => (bytes / 1_000_000).toLocaleString("tr-TR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -55,63 +56,48 @@ export class UpdateMenu {
     }
     this.release = release;
     const mb = megabytes(release.size);
-    this.show("offer", "Yeni sürüm bulundu. Güncellemek ister misiniz?",
-      `AllyShell v${x.appInfo.version}  →  v${release.version}   ·   ${mb} MB   ·   Kurulumdan sonra AllyShell yeniden başlayacak.`,
+    this.show("offer", "Yeni bir sürüm bulundu. Şimdi güncellemek ister misiniz?",
+      `AllyShell v${x.appInfo.version}  →  v${release.version}   ·   ${mb} MB\nKurulumdan sonra AllyShell yeniden başlayacak.`,
       ["Daha sonra", "Güncelle"]);
   }
 
   show(state, title, text, labels = []) {
-    if (!this.el) {
-      this.el = document.createElement("section");
-      this.el.className = "ally-update";
-      this.el.setAttribute("role", "dialog");
-      this.el.setAttribute("aria-modal", "true");
-      this.el.setAttribute("aria-labelledby", "update-title");
-      this.el.innerHTML = `<header><img src="./assets/icons/theme/icon_update.png" alt="">Sistem Güncellemesi</header>
-        <div><h2 id="update-title"></h2><p aria-live="polite"></p>
-        <div class="update-meter" role="progressbar" aria-label="İndirme" aria-valuemin="0" aria-valuemax="100">
-          <div class="update-track"><i></i></div><span></span><strong></strong>
-        </div><nav></nav></div><footer></footer>`;
-      this.notice = this.el.querySelector("p");
-      this.bar = this.el.querySelector(".update-meter");
-      document.body.append(this.el);
+    if (!this.dialog) {
+      this.dialog = new Confirmation(this.xmb.audio);
+      this.el = this.dialog.el;
+      this.el.classList.add("ally-update", "update-page");
+      const header = document.createElement("header");
+      header.innerHTML = '<img src="./assets/icons/theme/icon_update.png" alt="">Sistem Güncellemesi';
+      this.el.prepend(header);
+      this.bar = document.createElement("div");
+      this.bar.className = "update-meter";
+      this.bar.setAttribute("role", "progressbar");
+      this.bar.setAttribute("aria-label", "İndirme");
+      this.bar.setAttribute("aria-valuemin", "0");
+      this.bar.setAttribute("aria-valuemax", "100");
+      this.bar.innerHTML = '<div class="update-track"><i></i></div><span></span><strong></strong>';
+      this.dialog.content.append(this.bar);
+      document.body.classList.add("updating-system");
       this.xmb.overlay = this;
     }
     this.state = state;
-    this.el.querySelector("h2").textContent = title;
-    this.notice.textContent = text;
     this.bar.hidden = state !== "download" && state !== "install";
-    this.el.classList.toggle("update-page", !this.bar.hidden);
-    document.body.classList.toggle("updating-system", !this.bar.hidden);
-    this.el.querySelector("footer").textContent = labels.length === 2
-      ? "◀  ▶   Seç          A   Onayla          B   Geri" : labels.length && this.bar.hidden ? "A   Onayla          B   Geri" : "";
-    this.buttons = labels.map((label, index) => {
-      const button = document.createElement("button");
-      button.textContent = label;
-      button.onpointermove = () => this.select(index);
-      button.onclick = () => { this.select(index); this.onInput("enter"); };
-      return button;
+    this.el.classList.toggle("update-progress", !this.bar.hidden);
+    const offer = state === "offer";
+    this.dialog.show(document.body, {
+      text: title, detail: text,
+      options: offer ? labels.map((label, id) => ({ label, id })) : [],
+      hints: offer ? undefined : state === "done" ? [labels[0]] : [null, labels[0]],
+      onChoose: choice => this.respond(choice?.id === 1),
+      onBack: () => this.respond(false)
     });
-    const nav = this.el.querySelector("nav");
-    nav.replaceChildren(...this.buttons);
-    (this.bar.hidden ? this.bar.parentElement : this.el).append(nav);
-    this.select(0);
   }
 
-  select(index) {
-    this.index = index;
-    this.buttons.forEach((b, i) => b.classList.toggle("selected", i === index));
-  }
+  onInput(action) { this.dialog?.onInput(action); }
 
-  onInput(action) {
-    if (!this.buttons.length) return;
-    if (this.buttons.length === 2 && (action === "left" || action === "right")) {
-      this.select(action === "right" ? 1 : 0);
-      this.xmb.audio.play("cursor_down", 0.4);
-      return;
-    }
-    if (action !== "back" && action !== "enter") return;
-    if (this.state === "offer" && action === "enter" && this.index === 1) {
+  respond(accept) {
+    if (this.state === "install" || this.state === "cancel") return;
+    if (this.state === "offer" && accept) {
       this.xmb.audio.play("enter", 0.5);
       this.install();
     } else if (this.state === "download") {
@@ -126,8 +112,8 @@ export class UpdateMenu {
   close() {
     ++this.generation;
     document.body.classList.remove("updating-system");
-    this.el.remove();
-    this.el = this.state = null;
+    this.dialog.close();
+    this.dialog = this.el = this.state = null;
     if (this.xmb.overlay === this) this.xmb.overlay = null;
   }
 

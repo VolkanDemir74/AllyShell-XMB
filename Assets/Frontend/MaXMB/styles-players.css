@@ -96,30 +96,16 @@
 .vp-scene-bar .vp-time { left: 60.4vw; }
 .vp-scene-bar .vp-bar { left: 66.3vw; width: 22.3vw; }
 .vp-scene-bar .vp-total { left: 90.4vw; }
-/* confirmation (Change Icon / Delete), from the 1920x1080 capture: rules at
-   y 199 / 879, picture x 427-853 / y 420-660, text from x 891 (24 px, 34 px
-   lines), Yes / No centred under the text at y 610, Enter x 724 / Back x 1155 */
-.vp-dlg { position: absolute; inset: 0; background: rgba(0,0,0,0.42); font-size: 2.32vh; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
-.vp-dlg::before, .vp-dlg::after { content: ""; position: absolute; left: 0; right: 0; height: 1px; background: rgba(255,255,255,0.75); }
-.vp-dlg::before { top: 18.43vh; } .vp-dlg::after { top: 81.4vh; }
-.vp-dlg-thumb { position: absolute; left: 22.24vw; top: 38.9vh; width: 22.19vw; height: 22.22vh; overflow: hidden; background: #000; }
-.vp-dlg-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.vp-dlg-body { position: absolute; left: 50%; top: 41.85vh; transform: translateX(-50%); }
-.vp-dlg-thumb + .vp-dlg-body { left: 46.4vw; transform: none; }
-.vp-dlg-text { line-height: 3.15vh; text-shadow: 0 1px 3px rgba(0,0,0,0.7); white-space: nowrap; }
-.vp-dlg-opts { display: flex; justify-content: center; gap: 6.3vw; margin-top: 6.5vh; }
-.vp-dlg-opt { opacity: 0.92; text-shadow: 0 1px 3px rgba(0,0,0,0.7); }
-.vp-dlg-opt.sel { opacity: 1; font-weight: 600; animation: xmbLabelGlow 3.4s ease-in-out infinite; }
-.vp-dlg-foot { position: absolute; left: 37.7vw; top: 84vh; transform: translateY(-50%); display: flex; gap: 18.1vw; }
-.vp-dlg-foot > span { display: inline-flex; align-items: center; gap: 0.75vw; }
+.vp-layer > .xmb-confirm, .pv-layer > .xmb-confirm, .musicplayer > .xmb-confirm {
+  background: rgba(0,0,0,.42); backdrop-filter: blur(6px); z-index: 5;
+}
 .vp.dlg .vp-status, .vp.dlg .vp-box, .vp.dlg .vp-bottom, .vp.dlg .vp-top, .vp.dlg .vp-cluster { display: none; }
 /* Subtitle Options list over the video */
 body.vp-form .form { z-index: 85; }
 
 /* Music Player: Delete confirmation (same screen as the Video Player's) */
-.musicplayer.dlg > :not(.mp-dlg-host) { visibility: hidden; }
-.mp-dlg-host { position: absolute; inset: 0; z-index: 5; }
-.mp-dlg-host .vp-dlg { background: rgba(0,0,0,0.25); }
+.musicplayer.dlg > :not(.xmb-confirm) { visibility: hidden; }
+.musicplayer > .xmb-confirm { background: rgba(0,0,0,.25); }
 .mp-note { position: absolute; left: 6.4vw; top: 72vh; z-index: 4; }
 .musicplayer .vp-box { color: #fff; }
 
@@ -200,7 +186,7 @@ body:is(.menu-open, .lvl-blur, :has(.loading.show), :has(.colorpick.show), :has(
   /* (6 px: the softness of the console's high quality captures, 45D09CD2 /
      420AD9EF / EA017303, measured by their detail against ours at each strength) */
   filter: blur(6px); scale: 1.02; }
-body:is(.menu-open, .lvl-blur, :has(.loading.show), :has(.colorpick.show), :has(.browser.show), :has(.gamemenu.show)):not(.pv-open):not(.video-open):not(.mpvis) :is(.form, .loading, .colorpick, .browser, .gamedlg .vp-dlg, .tri-blur, .sidemenu) {
+body:is(.menu-open, .lvl-blur, :has(.loading.show), :has(.colorpick.show), :has(.browser.show), :has(.gamemenu.show)):not(.pv-open):not(.video-open):not(.mpvis) :is(.form, .loading, .colorpick, .browser, .tri-blur, .sidemenu) {
   backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
 body.nomenublur .tri-blur { display: none !important; }
 /* Sort By / Group Content mini menus (0738C2ED, IMG_3551 / IMG_3552): the panel
@@ -236,23 +222,6 @@ body.gm-sub #xmb .bg-layer { transform: translateX(16.86vw); }
    open: games, Users and Account Management) */
 body:is(.gm-sub, :has(.gamemenu.show)) #infobox { opacity: 0; transition: opacity .2s ease; }
 body.gm-sub .item.gm-band::before { display: none; }
-/* Delete (game options), IMG_3553: the Photo Viewer's confirmation layout
-   over the blurred system background (no dark tint) */
-.gamedlg { position: fixed; inset: 0; z-index: 72; display: none; color: var(--text, #fff); }
-.gamedlg.show { display: block; }
-.gamedlg .vp-dlg { background: rgba(0,0,0,0.1); }
-.gamedlg .vp-dlg-foot > span { cursor: pointer; }
-.gamedlg .vp-dlg-opt { cursor: pointer; }
-.gamedlg .pv-dlg-thumb.gd-stock img { max-width: 62%; max-height: 62%; }
-/* the layout of IMG_3598 / IMG_3599 / IMG_3601: the picture centred at 34.2 %
-   (its name 11.5 % below it), the question's lines left-aligned in a block
-   centred at 65.5 % and level with the picture, Yes / No centred under it */
-.gamedlg .ud-dlg .vp-dlg-thumb.pv-dlg-thumb { left: 34.2vw; top: 50.3vh; width: 10.2vw; height: 10.5vh; }
-.gamedlg .ud-dlg .pv-dlg-meta { left: 34.2vw; top: 61.8vh; transform: translate(-50%, -50%); font-size: 1.95vh; line-height: 2.8vh; }
-.gamedlg .ud-dlg .pv-dlg-meta + .vp-dlg-body, .gamedlg .ud-dlg .vp-dlg-thumb + .vp-dlg-body { left: 65.5vw; top: 46.3vh; transform: translateX(-50%); }
-.gamedlg .ud-dlg .vp-dlg-text { font-size: 2.05vh; line-height: 3.15vh; text-align: left; }
-.gamedlg .ud-dlg .vp-dlg-opts { justify-content: center; padding: 0; gap: 0; margin-top: 3.2vh; }
-.gamedlg .ud-dlg .vp-dlg-opt { width: 7.6vw; text-align: center; font-size: 2.05vh; line-height: 3.15vh; }
 /* the selected game while the panel is open: its name and its console badge
    are hidden */
 .item.gm-open .item-label, .item.gm-open .game-fmt { opacity: 0 !important; }
@@ -334,7 +303,7 @@ body:has(.musicplayer.show) .form.show { z-index: 86; }
    so the bold look is drawn with a thin outline in the text's colour instead. */
 :root.user-font { font-synthesis: none; }
 :root.user-font :is(.item.sel .il-title, .il-vsub, .d-sub.d-warn, .d-warn-text, .dp-title, .gi-title,
-  .vp-dlg-opt.sel, .fc-level) { -webkit-text-stroke: 0.025em currentColor; }
+  .confirm-opt.sel, .fc-level) { -webkit-text-stroke: 0.025em currentColor; }
 
 /* playlist pickers as a thumbnail grid (Photo Gallery style): a tick box on
    each thumbnail and the file's name under it */
@@ -480,17 +449,6 @@ img.pi-clear { opacity: 0.82; }
 .pv-crop-foot > span { display: inline-flex; align-items: center; gap: 0.6vw; }
 .pv.cropping .pv-cluster, .pv.cropping .pv-info, .pv.cropping .pv-top { display: none; }
 .pv.dlg .pv-cluster, .pv.dlg .pv-nav, .pv.dlg .pv-box, .pv.dlg .pv-ss, .pv.dlg .pv-info, .pv.dlg .pv-top, .pv.dlg .pv-crop { display: none; }
-/* Photo Viewer confirmations (IMG_3484): the whole picture in a box on the
-   left (see-through where the picture is), its name / date / size centred
-   under it, the message and Yes / No well to the right */
-.pv-dlg { background: rgba(0,0,0,0.5); }
-.vp-dlg-thumb.pv-dlg-thumb { left: 35.2vw; top: 50.3vh; width: 12.5vw; height: 14vh; transform: translate(-50%, -50%);
-  background: none; overflow: visible; display: flex; align-items: center; justify-content: center; }
-.vp-dlg-thumb.pv-dlg-thumb img { width: auto; height: auto; max-width: 100%; max-height: 100%; object-fit: contain; }
-.pv-dlg-meta { position: absolute; left: 35.2vw; top: 61.4vh; transform: translateX(-50%); text-align: center; font-size: 2vh; line-height: 3.9vh;
-  white-space: nowrap; text-shadow: 0 1px 3px rgba(0,0,0,0.7); }
-.pv-dlg .vp-dlg-thumb + .vp-dlg-body, .pv-dlg .pv-dlg-meta + .vp-dlg-body { left: 57.5vw; top: 45.4vh; transform: none; }
-.pv-dlg .vp-dlg-opts { justify-content: flex-start; padding-left: 5.5vw; gap: 5.6vw; margin-top: 3.6vh; }
 .pv-layer { position: absolute; inset: 0; pointer-events: none; }
 .pv-layer > * { pointer-events: auto; }
 .pv-box img, .pv-ss img, .pv-cam { filter: url(#icon-tint); }

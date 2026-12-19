@@ -42,6 +42,8 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
     private CancellationTokenSource? _previewRequest;
     private readonly SteamGridDbService _steamGridDb = new();
     private readonly LibraryRepository _library = new();
+    private ShortcutImport? _shortcutImport;
+    private CancellationTokenSource? _shortcutVideo;
     private readonly SemaphoreSlim _profileGate = new(1, 1);
     private ReleasePackage? _offeredUpdate;
     private CancellationTokenSource? _updateDownload;
@@ -157,7 +159,7 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
             id = request["id"]?.GetValue<string>();
             var command = request["command"]?.GetValue<string>()
                 ?? throw new InvalidDataException("Missing command.");
-            if (command.StartsWith("update_", StringComparison.Ordinal) &&
+            if ((command.StartsWith("update_", StringComparison.Ordinal) || command.StartsWith("shortcut_", StringComparison.Ordinal)) &&
                 new Uri(e.Source).GetLeftPart(UriPartial.Path) != "https://allyshell.local/index.html")
                 throw new UnauthorizedAccessException();
             var result = await DispatchAsync(command, request["args"] as JsonObject ?? new JsonObject());
@@ -233,6 +235,24 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
             case "game_exe_relink":
             case "missing_game_remove":
                 return await UpdateMissingGameAsync(args, remove: command == "missing_game_remove");
+            case "shortcut_video":
+                return await ResolveShortcutVideoAsync(args["url"]?.GetValue<string>());
+            case "shortcut_preview":
+            {
+                var json = args["json"]?.GetValue<string>() ?? "";
+                if (args["fromClipboard"]?.GetValue<bool>() == true)
+                {
+                    if (!window.IsActive) throw new InvalidOperationException("Panodan yapıştırmak için AllyShell’e dön.");
+                    try { json = Clipboard.GetText(); }
+                    catch (System.Runtime.InteropServices.ExternalException)
+                    { throw new InvalidOperationException("Pano okunamadı. Tekrar dene veya Ctrl+V kullan."); }
+                }
+                return await (_shortcutImport ??= new(_library)).PreviewAsync(json);
+            }
+            case "shortcut_import":
+                if (_shortcutImport is null || !Guid.TryParse(args["token"]?.GetValue<string>(), out var token))
+                    throw new InvalidDataException("Lütfen yeniden önizle.");
+                return await _shortcutImport.ConfirmAsync(token);
             case "menu_items_list":
                 return await ListMenuItemsAsync();
             case "menu_item_save":
@@ -358,6 +378,7 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         {
             var settings = JsonNode.Parse(await File.ReadAllTextAsync(_settingsPath))!;
             var root = settings.AsObject();
+            XmbStatus.ApplyFormats(root["behavior"]);
             ApplyInputSettings(root["input"]);
             (window as MainWindow)?.ApplyTraySettings(root);
             if (root["behavior"] is JsonObject startup) startup["autostart"] = App.AutoStartEnabled;
@@ -405,6 +426,7 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
     private async Task SaveFrontendSettingsAsync(JsonNode? data)
     {
         if (data is not JsonObject root) throw new InvalidDataException("Settings payload is missing.");
+        XmbStatus.ApplyFormats(root["behavior"]);
         ApplyInputSettings(root["input"]);
         (window as MainWindow)?.ApplyTraySettings(root);
         if (root["scrape"] is JsonObject scrape)
@@ -589,8 +611,8 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
                 console = entry.Platform ?? "PC", titleId = "", launch = entry.Target,
                 shellActivation = entry.UsesShellActivation(),
                 steamAppId = entry.SteamAppId, args = SplitArguments(entry.Arguments),
-                icon = AssetUri(entry.Artwork.Icon.Path ?? entry.Artwork.Cover.Path),
-                background = AssetUri(entry.Artwork.Hero.Path), preview = AssetUri(entry.Artwork.PreviewVideo.Path),
+                icon = ShortcutIcon(entry), background = ArtworkUri(entry.Artwork.Hero.Path),
+                preview = ArtworkUri(entry.Artwork.PreviewVideo.Path),
                 music = MusicPlaybackUri(entry), musicFallback = LocalMusicFallbackUri(entry), musicProvider = entry.MusicProvider, musicMediaId = entry.MusicMediaId, musicTitle = entry.MusicTrackTitle, trophy = (string?)null, copy = 0,
                 artStamp = ArtworkStamp(entry), isFavorite = entry.IsFavorite, isPinned = entry.IsPinned,
                 lastPlayedAt = played?.LastPlayed, totalSeconds = played?.TotalSeconds ?? 0
@@ -649,8 +671,9 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
             x.Source, x.Platform, x.ReleaseDate, x.Developer, x.ArtworkSearchName,
             x.Arguments, x.WorkingDirectory, x.Browser, x.Fullscreen, x.ReturnBehavior,
             launchBehavior = x.LaunchBehavior.ToString(), x.IsFavorite, x.IsHidden, x.SortOrder,
-            icon = AssetUri(x.Artwork.Icon.Path ?? x.Artwork.Cover.Path),
-            background = AssetUri(x.Artwork.Hero.Path), logo = AssetUri(x.Artwork.Logo.Path)
+            icon = ShortcutIcon(x), background = ArtworkUri(x.Artwork.Hero.Path), logo = ArtworkUri(x.Artwork.Logo.Path),
+            preview = ArtworkUri(x.Artwork.PreviewVideo.Path),
+            music = MusicPlaybackUri(x), musicFallback = LocalMusicFallbackUri(x), x.MusicProvider, x.MusicMediaId
         }).Cast<object>().ToArray();
     }
 
@@ -663,7 +686,25 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         if (string.IsNullOrWhiteSpace(item.Id)) item.Id = Guid.NewGuid().ToString("N");
         var entries = await _library.LoadAsync();
         var index = entries.FindIndex(x => x.Id == item.Id);
-        if (index >= 0) { item.Artwork = entries[index].Artwork; entries[index] = item; } else entries.Add(item);
+        if (index >= 0)
+        {
+            // The menu draft contains only playback URLs, not the saved media assignment.
+            var old = entries[index];
+            item.Artwork = old.Artwork;
+            item.MusicProvider = old.MusicProvider;
+            item.MusicMediaId = old.MusicMediaId;
+            item.MusicSourceType = old.MusicSourceType;
+            item.MusicSourceUrl = old.MusicSourceUrl;
+            item.LocalAudioPath = old.LocalAudioPath;
+            item.MusicTrackTitle = old.MusicTrackTitle;
+            item.MusicSearchQuery = old.MusicSearchQuery;
+            item.IsManualMusicAssignment = old.IsManualMusicAssignment;
+            item.ThemeMusicProvider = old.ThemeMusicProvider;
+            item.ThemeMusicUrl = old.ThemeMusicUrl;
+            item.ThemeMusicIsManual = old.ThemeMusicIsManual;
+            entries[index] = item;
+        }
+        else entries.Add(item);
         await _library.SaveAsync(entries);
         return new { ok = true, id = item.Id };
     }
@@ -828,6 +869,40 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
     }
 
     private static string YtDlpPath => Path.Combine(AppContext.BaseDirectory, "tools", "yt-dlp.exe");
+    private async Task<string?> ResolveShortcutVideoAsync(string? url)
+    {
+        _shortcutVideo?.Cancel();
+        if (ShortcutMedia.YouTubeId(url) is not { } id || !File.Exists(YtDlpPath)) return null;
+        using var request = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        _shortcutVideo = request;
+        try
+        {
+            var info = new ProcessStartInfo(YtDlpPath)
+            {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                ArgumentList = { "--ignore-config", "--no-playlist", "--no-warnings", "--get-url",
+                    "--socket-timeout", "10", "--retries", "1", "-f",
+                    "bv[protocol=https][height<=480][ext=mp4]/b[protocol=https][height<=720]/bv[protocol=https][height<=720]",
+                    "https://www.youtube.com/watch?v=" + id }
+            };
+            using var process = Process.Start(info);
+            if (process == null) return null;
+            var output = process.StandardOutput.ReadToEndAsync();
+            var errors = process.StandardError.ReadToEndAsync();
+            try { await process.WaitForExitAsync(request.Token); }
+            catch (OperationCanceledException)
+            {
+                if (!process.HasExited) process.Kill(entireProcessTree: true);
+                return null;
+            }
+            await errors;
+            if (process.ExitCode != 0 || !Uri.TryCreate((await output).Trim(), UriKind.Absolute, out var stream) ||
+                stream.Scheme != "https" || !stream.IdnHost.EndsWith(".googlevideo.com", StringComparison.OrdinalIgnoreCase))
+                return null;
+            return stream.AbsoluteUri;
+        }
+        finally { if (_shortcutVideo == request) _shortcutVideo = null; }
+    }
     private async Task<object[]> SearchYtDlpResultsAsync(string term, JsonArray? fallbackTerms, CancellationToken token)
     {
         if (!File.Exists(YtDlpPath)) throw new FileNotFoundException("yt-dlp.exe was not found.");
@@ -1169,6 +1244,12 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         var status = new { id, running, done, total, remaining = Math.Max(0, total - done), current, found, assigned, skipped, noMusicFound, playbackUnavailable, failed, cancelled, type = "music", errors = _musicScrapeErrors.ToArray() };
         _scrapeStatus = status; await EmitAsync("scrape-progress", status); await EmitAsync("xmb-progress", status);
     }
+
+    private string? ShortcutIcon(LibraryEntry entry) =>
+        ArtworkUri(entry.Artwork.Icon.Path ?? entry.Artwork.Cover.Path ?? entry.Artwork.Logo.Path ?? entry.Artwork.VerticalCover.Path);
+
+    private string? ArtworkUri(string? path) =>
+        Uri.TryCreate(path, UriKind.Absolute, out var url) && url.Scheme == "https" ? url.AbsoluteUri : AssetUri(path);
 
     private string? AssetUri(string? path)
     {

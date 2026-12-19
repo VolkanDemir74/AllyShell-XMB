@@ -8,6 +8,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/AllyShell.UI/Updates/*.cs" />
+    <Compile Include="../../src/AllyShell.UI/BatteryStatus.cs;../../src/AllyShell.UI/XmbStatus.xaml.cs" />
+    <Page Include="../../src/AllyShell.UI/XmbStatus.xaml" Link="XmbStatus.xaml" />
     <Page Include="../../src/AllyShell.UI/Updates/InstallWindow.xaml" Link="Updates/InstallWindow.xaml" />
   </ItemGroup>
 </Project>

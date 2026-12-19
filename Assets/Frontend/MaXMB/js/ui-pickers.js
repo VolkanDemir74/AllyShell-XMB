@@ -270,42 +270,7 @@ export class PhotoGrid {
   }
 }
 
-// -------------------------------------------------------- Confirm
-// Full-screen yes/no confirm (like the real XMB "Turn off the system?"): a
-// centred title with the options laid out HORIZONTALLY below it, the current
-// option glowing, and an X Enter / O Back footer.
-export class Confirm {
-  constructor(audio) { this.audio = audio; this.el = document.getElementById("form"); }
-  // opts: [{ label, id }]
-  open(title, opts, onDone, onCancel) {
-    this.title = title; this.opts = opts; this.i = 0; this.onDone = onDone; this.onCancel = onCancel;
-    this._render();
-  }
-  close() { this.el.className = "form"; this.el.innerHTML = ""; document.body.classList.remove("menu-open"); }
-  _render() {
-    this.el.className = "form show"; document.body.classList.add("menu-open");
-    this.el.innerHTML = `<div class="confirm">
-      <div class="confirm-title">${esc(this.title)}</div>
-      <div class="confirm-opts">${this.opts.map((o, i) =>
-        `<button class="confirm-opt${i === this.i ? " sel" : ""}" data-i="${i}">${esc(o.label)}</button>`).join("")}</div>
-    </div>
-    <div class="confirm-foot">
-      <span class="cf-hint"><span class="cf-glyph cf-x">✕</span>Enter</span>
-      <span class="cf-hint"><span class="cf-glyph cf-o">○</span>Back</span>
-    </div>`;
-    this._nodes = [...this.el.querySelectorAll(".confirm-opt")];
-    this._nodes.forEach((n) => n.addEventListener("click", () => { this.i = +n.dataset.i; this._done(); }));
-  }
-  _upd() { this._nodes.forEach((n, i) => n.classList.toggle("sel", i === this.i)); }
-  _done() { this.audio.play("ok", 0.6); this.onDone && this.onDone(this.opts[this.i]); }
-  _cancel() { this.audio.play("back", 0.5); this.onCancel && this.onCancel(); }
-  onInput(a) {
-    if (a === "left" && this.i > 0) { this.i--; this.audio.play("cursor_up", 0.35); this._upd(); }
-    else if (a === "right" && this.i < this.opts.length - 1) { this.i++; this.audio.play("cursor_down", 0.35); this._upd(); }
-    else if (a === "enter") this._done();
-    else if (a === "back") this._cancel();
-  }
-}
+export { Confirm } from "./ui-confirm.js";
 
 // -------------------------------------------------------- ListPicker
 // Full-screen titled list overlay (like the avatar picker) for choosing a

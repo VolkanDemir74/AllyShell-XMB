@@ -271,7 +271,7 @@ export class OnScreenKeyboard {
     this.close();
     // (the menu stays hidden while the form the keyboard was typing into is
     // still open: the card editor, a text form...)
-    if (!document.querySelector(".form.show, .gamemenu.show, .gamedlg.show")) document.body.classList.remove("menu-open");
+    if (!document.querySelector(".form.show, .gamemenu.show")) document.body.classList.remove("menu-open");
     if (ok) { this.sfx.play("enter", 0.5); this.onAccept && this.onAccept(text); }
     else { this.sfx.play("back", 0.5); this.onCancel && this.onCancel(); }
   }

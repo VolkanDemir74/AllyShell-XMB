@@ -1,0 +1,67 @@
+.shortcut-import, .xmb-confirm.shortcut-review {
+  --u: min(.078125vw, .138889vh);
+  position: fixed; inset: 0; z-index: 100000;
+  background: linear-gradient(#04091252, #0409128a 45%, #04091252);
+}
+.shortcut-import {
+  display: grid; grid-template-rows: 15% 70% 15%;
+  font: calc(20 * var(--u))/1.45 var(--ui-font); color: var(--text);
+  text-shadow: 0 2px 3px #000b, 0 0 5px #0006;
+}
+.shortcut-import[hidden], .shortcut-import [hidden] { display: none; }
+:is(.shortcut-import, .shortcut-review) header, .shortcut-import footer {
+  display: flex; align-items: center; padding-inline: 5.625vw;
+}
+:is(.shortcut-import, .shortcut-review) header {
+  align-items: end; gap: 1em; padding-bottom: 1.6vh;
+  border-bottom: 1px solid #fff8; font-size: 1.1em;
+}
+:is(.shortcut-import, .shortcut-review) header small { font-variant-numeric: tabular-nums; opacity: .85; }
+.shortcut-import > div {
+  display: grid; grid-template-rows: auto auto 1fr 3.2em; min-height: 0;
+  width: calc(920 * var(--u)); margin: 0 auto; padding-top: 4.5vh;
+}
+.shortcut-import h2 { font-size: 1.5em; font-weight: normal; }
+.shortcut-import p { margin: .25em 0 1em; opacity: .9; }
+.shortcut-import textarea, .shortcut-review ol {
+  width: 100%; min-height: 0; resize: none; overflow: auto; outline: none;
+  background: #03081055; border: 1px solid #fff4; color: inherit;
+  scrollbar-color: #ffffff80 transparent; scrollbar-width: thin;
+}
+.shortcut-import textarea {
+  padding: .8em 1.2em; user-select: text; font: 1em/1.4 Consolas, monospace;
+}
+.shortcut-import textarea:focus { border-color: #fffb; box-shadow: 0 0 .6em #fff2; }
+.shortcut-import textarea::placeholder { color: currentColor; opacity: .55; }
+.shortcut-review header { position: absolute; inset: 0 0 83%; border: none; }
+.shortcut-review .confirm-content { width: calc(920 * var(--u)); top: 51%; }
+.shortcut-review ol {
+  list-style: none; overflow-wrap: anywhere; text-align: left;
+  margin-top: 1em; max-height: 32vh; line-height: 1.4;
+}
+.shortcut-review .confirm-opts { margin-top: 1.5vh; }
+.shortcut-review aside:empty { display: none; }
+.shortcut-review li {
+  display: grid; grid-template-columns: 1fr auto; gap: .2em 1em;
+  margin: 0 1em; padding: .85em .2em;
+}
+.shortcut-review li + li { border-top: 1px solid #fff4; }
+.shortcut-review li.duplicate { opacity: .68; }
+.shortcut-review li strong { font-weight: normal; font-size: 1.1em; }
+.shortcut-review li span { font-size: .9em; align-self: center; }
+.shortcut-review li div, .shortcut-review li small { grid-column: 1/-1; font: .95em/1.4 "Segoe UI", sans-serif; }
+.shortcut-review li small:empty { display: none; }
+.shortcut-review .shortcut-detail { white-space: pre-wrap; user-select: text; }
+.shortcut-review .shortcut-detail b { font-weight: 600; }
+:is(.shortcut-import, .shortcut-review) aside { padding-top: .6em; font-size: .9em; overflow-wrap: anywhere; }
+.shortcut-import footer { border-top: 1px solid #fff8; gap: 3vw; justify-content: center; }
+.shortcut-import button {
+  color: inherit; font: inherit; text-shadow: inherit; cursor: pointer;
+  padding: .3em .7em; border: 0; background: transparent;
+}
+.shortcut-import button:focus-visible { outline: none; }
+.shortcut-import button b {
+  display: inline-grid; place-items: center; margin-right: .35em;
+  width: 1.6em; height: 1.6em; border: 1px solid; border-radius: 50%;
+  font: bold .85em "Segoe UI", sans-serif; box-shadow: 0 1px 3px #0005;
+}

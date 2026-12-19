@@ -18,6 +18,51 @@ The project is primarily developed for handheld Windows PCs such as the ASUS ROG
 - Self-contained `win-x64` publishing and a standalone installer project
 - Controller-friendly GitHub release checks and in-place updates
 
+## Paste shortcuts from JSON
+
+Open **Settings → Menu Management → JSON ile Kısayol Ekle**. Press **X** to preview the clipboard, or paste into the editor with **Ctrl+V** and press **Ctrl+Enter**. Check the destinations before pressing **A** to save. **B** returns to editing or exits. Importing never launches a shortcut.
+
+```json
+[
+  { "name": "YouTube", "target": "https://www.youtube.com", "category": "tvvideo" },
+  { "name": "Ekran Ayarları", "target": "ms-settings:display", "category": "home" }
+]
+```
+
+For generated shortcuts, request a JSON object or an array of up to 50 objects with required string fields `name` and `target`. A `shortcuts` array inside a single wrapper object and Markdown JSON blocks also work. The input limit is 65,536 characters.
+
+- Optional fields include `description`, `category`, `kind`, `arguments`, `music`, `previewVideo` and `artwork`. The category defaults to `network`. Other categories are `home`, `photo`, `music`, `video`, `tvvideo` and `game`.
+- The target determines the kind. Use HTTP(S) URLs (`WebUrl` or `ChromeApp`), existing local Windows programs or shortcuts (`Exe` or `Lnk`), or supported app links (`Uri`) such as `ms-settings:display`, `spotify:`, `netflix:`, `steam://rungameid/123` and `shell:AppsFolder\\PackageFamily!App`. App links require a matching installed handler. The game category requires an executable or Windows shortcut.
+- Use forward slashes in file paths, e.g. `%SystemRoot%/System32/notepad.exe`. Other supported prefixes include `%USERPROFILE%`, `%APPDATA%`, `%LOCALAPPDATA%`, `%ProgramFiles%`, `%ProgramFiles(x86)%`, `%ProgramData%` and `%PUBLIC%`.
+- For EXE and LNK targets, `arguments` (or `args`) accepts a Windows command line or a string array. Arrays automatically quote each argument, including paths with spaces. Check all arguments before accepting a shortcut. They take effect when you launch it.
+- The preview skips the same target with the same arguments in the same category. Invalid entries stop the whole batch. Existing entries stay intact.
+
+### Shortcut media
+
+Replace the illustrative links below with real HTTPS media URLs before importing.
+
+```json
+{
+  "name": "Example",
+  "target": "C:/Games/Example/Example.exe",
+  "category": "game",
+  "arguments": ["-fullscreen", "-profile", "Living Room"],
+  "music": "https://example.org/theme.mp3",
+  "previewVideo": "https://example.org/preview.mp4",
+  "artwork": {
+    "icon": "https://example.org/icon.png",
+    "cover": "https://example.org/cover.jpg",
+    "verticalCover": "https://example.org/portrait.jpg",
+    "background": "https://example.org/hero.webp",
+    "logo": "https://example.org/logo.png"
+  }
+}
+```
+
+Use direct image files from Steam, SteamGridDB or another image host. A game page URL cannot serve as artwork. The XMB tile uses the first available image in icon, cover, logo, vertical cover order. The background appears on selection. Artwork fields can also be placed at the top level. `hero` is an alias for `background`.
+
+Both `music` and `previewVideo` accept YouTube watch, youtu.be and Shorts links. Direct music files include MP3, M4A, WAV and OGG. Muted looping previews support MP4, WebM, M4V and GIF. `preview` and `video` also work as field names. Remote media loads as needed after import, so availability depends on the host, network and supported formats. Keep credentials and private links out of JSON.
+
 ## Updates
 
 Download [AllyShell-Setup.exe](https://github.com/VolkanDemir74/AllyShell-XMB/releases/latest/download/AllyShell-Setup.exe). Exit AllyShell from the system tray, run the installer, choose **Kur**, then **Başlat**. The installer contains the full Windows x64 application and .NET runtime. It installs under `%LOCALAPPDATA%\Programs\AllyShell` and creates desktop and Start menu shortcuts. User settings and game data remain in `%LOCALAPPDATA%\AllyShell`.

@@ -162,20 +162,20 @@ export const UserMethods = {
   },
   // "Do you want to log out?" (IMG_3598): Yes = back to the user selection
   _askLogOut(user) {
-    this.overlay = this.gameConfirm;
-    this.gameConfirm.open({ user: true, icon: avatarSrc(user.avatar), stock: isStockAvatar(user.avatar), diamond: true, meta: [user.name],
+    this.overlay = this.confirm;
+    this.confirm.openYesNo({ user: true, icon: avatarSrc(user.avatar), stock: isStockAvatar(user.avatar), diamond: true, meta: [user.name],
       text: "Do you want to log out?", sel: 0 }, (yes) => {
-      this.gameConfirm.close(); this.overlay = null;
+      this.confirm.close(); this.overlay = null;
       if (yes) this._logOut();
     });
   },
   // "Do you want to log in as the selected user? ..." (IMG_3599): Yes = that
   // user is logged in (the loading clock shows meanwhile)
   _askSwitchUser(user) {
-    this.overlay = this.gameConfirm;
-    this.gameConfirm.open({ user: true, icon: avatarSrc(user.avatar), stock: isStockAvatar(user.avatar), meta: [user.name],
+    this.overlay = this.confirm;
+    this.confirm.openYesNo({ user: true, icon: avatarSrc(user.avatar), stock: isStockAvatar(user.avatar), meta: [user.name],
       text: "Do you want to log in as the selected user?\nThe currently logged in user will be logged out.", sel: 0 }, (yes) => {
-      this.gameConfirm.close(); this.overlay = null;
+      this.confirm.close(); this.overlay = null;
       if (yes) this._signIn(user);
     });
   },
@@ -262,11 +262,11 @@ export const UserMethods = {
   // logs out (back to the user selection)
   _deleteUser(user) {
     const current = !!(this.user && this.user.id === user.id);
-    this.overlay = this.gameConfirm;
-    this.gameConfirm.open({ user: true, icon: avatarSrc(user.avatar), stock: isStockAvatar(user.avatar), diamond: current, meta: [user.name],
+    this.overlay = this.confirm;
+    this.confirm.openYesNo({ user: true, icon: avatarSrc(user.avatar), stock: isStockAvatar(user.avatar), diamond: current, meta: [user.name],
       text: "If you delete the User, saved data for PlayStation\u00AE3 format software,\nmessages, trophies and other information will also be deleted.\nAre you sure you want to continue?",
       sel: 0 }, async (yes) => {
-      this.gameConfirm.close(); this.overlay = null;
+      this.confirm.close(); this.overlay = null;
       if (!yes) return;
       await call("delete_user", { id: user.id });
       if (current) { this._logOut(); return; }

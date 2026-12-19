@@ -1,3 +1,4 @@
+import { Confirmation } from "./ui-confirm.js";
 // PS3-style video player.
 //
 //  • SELECT  – the Display: a top bar (title, audio + video format badges,
@@ -712,24 +713,16 @@ export class VideoPlayer {
   // ------------------------------------------------------------ dialogs
   // the console's confirmation screen: two rules, the message (with the scene
   // picture for Change Icon), Yes / No, and ✕ Enter / ○ Back
-  _dialog(html, onYes, withThumb) {
+  _dialog(text, onYes, withThumb) {
     this._closeLayers();
     this.video.pause();
-    this._dlg = { sel: 0, onYes };
     this.$.root.classList.add("dlg");
     this._shot = withThumb ? this._grab() : null;
-    this.$.layer.innerHTML = `<div class="vp-dlg">
-      ${withThumb ? `<div class="vp-dlg-thumb">${this._shot ? `<img src="${this._shot}" alt="">` : ""}</div>` : ""}
-      <div class="vp-dlg-body"><div class="vp-dlg-text">${html}</div>
-        <div class="vp-dlg-opts"><span class="vp-dlg-opt sel">Yes</span><span class="vp-dlg-opt">No</span></div></div>
-      <div class="vp-dlg-foot"><span><span class="cf-glyph">✕</span>Enter</span><span><span class="cf-glyph">○</span>Back</span></div>
-    </div>`;
-  }
-  _dlgInput(a) {
-    const d = this._dlg, opts = [...this.$.layer.querySelectorAll(".vp-dlg-opt")];
-    if (a === "left" || a === "right") { d.sel = a === "left" ? 0 : 1; opts.forEach((o, i) => o.classList.toggle("sel", i === d.sel)); this.sfx.play("cursor_up", 0.3); }
-    else if (a === "enter") { const yes = d.sel === 0; this._closeDlg(); this.sfx.play(yes ? "enter" : "back", 0.5); if (yes) d.onYes(); else this.video.play().catch(() => {}); }
-    else if (a === "back") { this._closeDlg(); this.sfx.play("back", 0.4); this.video.play().catch(() => {}); }
+    this._dlg = new Confirmation(this.sfx).yesNo(this.$.layer, { text, icon: this._shot }, yes => {
+      const shot = this._shot;
+      this._closeDlg();
+      if (yes) onYes(shot); else this.video.play().catch(() => {});
+    });
   }
   // the current picture as a JPEG data URL (null when it can't be read)
   _grab() {
@@ -742,10 +735,9 @@ export class VideoPlayer {
   }
   _closeDlg() { this._dlg = null; this._shot = null; this.$.root.classList.remove("dlg"); this.$.layer.innerHTML = ""; }
   _askIcon() {
-    this._dialog(`15 seconds of video starting from this scene will be set as the icon.<br>If an icon has already been set, it will be overwritten.<br>Do you want to continue?`,
-      async () => {
+    this._dialog(`15 seconds of video starting from this scene will be set as the icon.\nIf an icon has already been set, it will be overwritten.\nDo you want to continue?`,
+      async (data) => {
         const v = this.video, t = v.currentTime || 0;
-        const data = this._shot || null;    // a frame that can't be read: ffmpeg takes it
         const it = this.item;
         this._showBox("change_icon", "Setting the icon…", 60000);
         try {
@@ -762,7 +754,7 @@ export class VideoPlayer {
     let ok = false;
     try { ok = await call("video_deletable", { path: this.item.path }); } catch (e) {}
     if (!ok) { this.sfx.play("error", 0.4); this._showBox("delete", "Only videos in the system's Videos folder can be deleted"); return; }
-    this._dialog(`The title that is currently playing will be deleted.<br>Are you sure you want to continue?`, async () => {
+    this._dialog(`The title that is currently playing will be deleted.\nAre you sure you want to continue?`, async () => {
       const it = this.item;
       try { this.video.pause(); this.video.removeAttribute("src"); this.video.load(); } catch (e) {}
       try { await call("video_delete", { path: it.path }); } catch (e) { this.sfx.play("error", 0.4); this._load(); return; }
@@ -780,7 +772,7 @@ export class VideoPlayer {
 
   // ------------------------------------------------------------ input
   onInput(a) {
-    if (this._dlg) { this._dlgInput(a); return; }
+    if (this._dlg) { this._dlg.onInput(a); return; }
     if (this._scene) { this._sceneInput(a); return; }
     if (this._goto) { this._gotoInput(a); return; }
     if (this._subs) { this._subsInput(a); return; }

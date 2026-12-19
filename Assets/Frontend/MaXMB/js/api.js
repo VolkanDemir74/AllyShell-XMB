@@ -117,6 +117,9 @@ const nid = (p) => `${p}${Date.now()}_${idc++}`;
 // there (Rust side), so the XMB itself ignores all input until it closes.
 const PICKERS = new Set(["pick_folder", "pick_font", "pick_file"]);
 export async function call(cmd, args = {}) {
+  if (IN_ALLYSHELL && ["shortcut_preview", "shortcut_import"].includes(cmd))
+    return H.invoke(cmd, args, 0);
+  if (IN_ALLYSHELL && cmd === "shortcut_video") return H.invoke(cmd, args, 30000);
   if (IN_ALLYSHELL && ["update_check", "update_install", "update_cancel"].includes(cmd))
     return H.invoke(cmd, args, cmd === "update_install" ? 0 : 16000);
   if (IN_ALLYSHELL && PICKERS.has(cmd)) {

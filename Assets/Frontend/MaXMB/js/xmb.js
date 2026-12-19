@@ -13,7 +13,7 @@
 // what they share is in xmb-shared.js.
 import { spinAt, AvatarPicker, ColorPicker, Confirm, GameInfoPanel, KeybindMenu, ListPicker, MusicPlayer, PhotoGrid, PlaylistPicker, ProfileCard, PsnSignIn, SideMenu, TextForm, VIRTUAL_KB, avWaitCheck, holdAccel } from "./ui.js";
 import { BASE_COLUMNS, CARD_COMPACT_X, CARD_X, CAT_GAP, CAT_GAP_SEL, CAT_SEL_Y, CAT_Y, DISC_HOLD_MS, DWELL_MS, GAME_PITCH, GHOST_DX, GRID_BOX, GRID_BOX_SEL, GRID_COLS, GRID_DX, GRID_X0, __set_ICON_AUTO_DEFAULT, __set_ICON_AUTO_GAIN, __set_ICON_AUTO_RGB, IDLE_FADE_COLS, ITEM_ABOVE_Y, ITEM_BELOW_Y, ITEM_PITCH, ITEM_SPINE_Y, MEDIA_MODES, SPINE_X, applyIconColorVar, autoLogHTML, consoleBadge, dimTo, drillX, dropMedia, esc, iconHTML, isUserContent, itemIcon, labelHTML, resetLabel, setPlayerIconTint, spineNow, __set_spineNow, watchArtLoading, watchArtRatio } from "./xmb-shared.js";
-import { GameConfirm, GameInfo, GameMenu } from "./gamemenu.js";
+import { GameInfo, GameMenu } from "./gamemenu.js";
 import { IconChooser, UserInfo } from "./usermenus.js";
 import { Input, call, cmpNatural } from "./api.js";
 import { PhotoViewer } from "./photoviewer.js";
@@ -21,6 +21,7 @@ import { SECTION_MODES, SectionMethods } from "./sections.js";
 import { VideoPlayer } from "./videoplayer.js";
 import { sysBase } from "./themes.js";
 import { SettingsMethods } from "./xmb-settings.js";
+import { ShortcutImportMenu } from "./shortcut-import.js";
 import { IconStyleMethods } from "./xmb-iconstyle.js";
 import { ThemeMethods } from "./xmb-themes.js";
 import { BackgroundMethods } from "./xmb-background.js";
@@ -65,7 +66,6 @@ export class Xmb {
       }; }
     this.gameInfo = new GameInfoPanel(audio);
     this.gameMenu = new GameMenu(audio);
-    this.gameConfirm = new GameConfirm(audio);
     this.userInfo = new UserInfo(audio);
     this.iconChooser = new IconChooser(audio);
     this.gameInfo2 = new GameInfo(audio);
@@ -108,7 +108,7 @@ export class Xmb {
       this._syncWaveHidden();
     }).observe(document.body, { attributes: true, attributeFilter: ["class"] });
     window.addEventListener("bgmedia-ready", () => {
-      const menus = document.querySelectorAll(".form.show, .sidemenu, .loading.show, .colorpick.show, .vp-dlg");
+      const menus = document.querySelectorAll(".form.show, .sidemenu, .loading.show, .colorpick.show, .xmb-confirm");
       menus.forEach((f) => {
         const cur = getComputedStyle(f).backdropFilter;
         if (!cur || cur === "none") return;
@@ -222,8 +222,11 @@ export class Xmb {
     for (const entry of (this._customMenuItems || []).filter((x) => !x.isHidden && !["game","games"].includes(String(x.category || "").toLowerCase()))) {
       const id = String(entry.category || "game").toLowerCase().replace("games", "game").replace("applications", "network");
       const col = cols.find((x) => x.id === id); if (!col) continue;
-      col.items.push({ kind:"action", act:`menu_launch::${entry.id}`, title:entry.name, sub:entry.description || "", customItem:entry,
-        icon:entry.icon ? { art:entry.icon, gameArt:true, plainLabel:true } : { sys:id === "game" ? "default_game.png" : "icon_setting_item.png" }, bg:entry.background || null });
+      const extra = entry.background || entry.preview || entry.music || entry.musicMediaId ? entry : null;
+      const icon = entry.icon || entry.preview
+        ? { art:entry.icon || "./assets/icons/theme/icon_setting_item.png", preview:entry.preview, gameArt:true, plainLabel:true }
+        : { sys:"icon_setting_item.png" };
+      col.items.push({ kind:"action", act:`menu_launch::${entry.id}`, title:entry.name, sub:entry.description || "", customItem:entry, icon, extra });
     }
     // (custom sections from System Settings > Sections go where they were placed)
     this.columns = await this._withSections(cols);
@@ -1353,6 +1356,7 @@ export class Xmb {
       case "scrape_cancel": return call("scrape_job_cancel").then(() => this._shotFeedback("Cancellation requested."));
       case "music_scrape_start": return this._musicScrapeStart();
       case "menu_item_add": return this._menuItemEditor(null);
+      case "menu_import_json": return new ShortcutImportMenu(this).open();
       case "missing_games": return this._openMissingGames(it);
       case "missing_game_options": return this._missingGameOptions(it.missingGame);
       case "medit_target": return this._menuEditTarget();

@@ -276,51 +276,21 @@ body.menu-open #infobox .ib-profile, body.booting #infobox .ib-profile { visibil
    The mouse stays usable throughout. */
 body.hide-cursor, body.hide-cursor * { cursor: none !important; }
 
-/* Match the native HOME overlay's 1280 × 720 layout and selection colours. */
-.ally-update {
-  position: fixed; inset: 0; z-index: 100000; display: grid; align-items: center;
-  background: #0a1019b5; color: white; text-align: center; font-family: "Rodin", "Segoe UI", sans-serif;
-  --unit: min(.078125vw, .138889vh);
-}
-.ally-update header { position: absolute; top: 6.5%; left: 5.625%; font-size: calc(24 * var(--unit)); }
-.ally-update header img { height: 1.4em; vertical-align: middle; margin-right: .45em; }
-.ally-update > div { background: #050a1055; border-block: 1px solid #ffffff70; padding: calc(44 * var(--unit)) 4vw; }
-.ally-update h2 { font-size: calc(34 * var(--unit)); font-weight: normal; line-height: 1.4; }
-.ally-update p { font-size: calc(20 * var(--unit)); color: #d1dde9; margin-top: calc(12 * var(--unit)); }
-.ally-update nav:not(:empty) { display: flex; justify-content: center; gap: calc(24 * var(--unit)); margin-top: calc(37 * var(--unit)); }
-.ally-update button {
-  width: calc(270 * var(--unit)); height: calc(58 * var(--unit)); font: inherit; font-size: calc(27 * var(--unit));
-  color: white; background: transparent; border: 0; border-radius: calc(4 * var(--unit)); cursor: pointer;
-}
-.ally-update button.selected { background: #f6faffea; color: #112032; }
-/* The update page leaves the active XMB wave, theme and clock running. */
+/* Keep the same live XMB status box and background throughout the update. */
 body.updating-system #xmb > :not(.bg-layer) { visibility: hidden; }
-.ally-update.update-page {
-  display: block; background: transparent; color: var(--text); font-family: var(--ui-font);
-  font-size: calc(18 * var(--unit)); text-shadow: 0 2px 3px #000b, 0 0 5px #0006;
+body:has(.shortcut-import, .xmb-confirm) #infobox {
+  visibility: visible; z-index: 100001; pointer-events: none;
 }
+.xmb-confirm.ally-update { position: fixed; z-index: 100000; }
 .update-page header {
-  inset: auto 0 83% 0; padding: 0 4.25vw .75vh; text-align: left;
-  font-size: calc(20 * var(--unit)); border-bottom: 1px solid #ffffff99;
+  position: absolute; inset: auto 0 83% 0; padding: 0 4.25vw .75vh;
+  font-size: calc(20 * var(--unit));
 }
-.update-page > div {
-  position: absolute; top: 36.5%; left: 50%; transform: translateX(-50%);
-  background: transparent; border: 0; padding: 0; width: calc(690 * var(--unit)); text-align: left;
+.update-page header img { height: 1.4em; vertical-align: middle; margin-right: .45em; }
+.update-progress .confirm-content {
+  top: 36.5%; transform: translateX(-50%); text-align: left; width: calc(690 * var(--unit));
 }
-.update-page h2, .update-page p {
-  font: inherit; line-height: 1.42; margin: 0 0 0 7%; white-space: pre-line; color: inherit;
-}
-.ally-update.update-page footer { inset: 85% 0 auto; height: 15%; border-top: 1px solid #ffffff99; }
-.update-page nav:not(:empty) { position: absolute; top: 86%; left: 59%; margin: 0; }
-.update-page button.selected {
-  font-size: calc(18 * var(--unit)); width: auto; padding: 0 .7em; height: 4.5vh;
-  background: transparent; color: inherit; text-shadow: inherit;
-}
-.update-page button::before {
-  content: "B"; display: inline-grid; place-items: center; width: 1.1em; height: 1.1em;
-  border: .1em solid currentColor; border-radius: 50%; font: bold .85em "Segoe UI"; margin-right: .5em;
-}
-.update-page button:hover { text-shadow: 0 0 8px white; }
+.ally-update.update-progress .confirm-message :is(h2, p) { margin: 0 0 0 7%; font-size: inherit; line-height: 1.42; opacity: 1; }
 .ally-update .update-meter {
   width: 100%; margin: calc(31 * var(--unit)) auto 0; text-align: center; font-variant-numeric: tabular-nums;
 }
@@ -342,7 +312,6 @@ body.updating-system #xmb > :not(.bg-layer) { visibility: hidden; }
 }
 @keyframes update-shine { from { transform: translateX(-75%); } to { transform: translateX(75%); } }
 @media (prefers-reduced-motion: reduce) { .update-track i::after { animation: none; } }
-.ally-update footer { position: absolute; inset: auto 0 7%; white-space: pre; font: calc(21 * var(--unit)) "Segoe UI", sans-serif; }
 /* In the video player the pointer stays hidden the whole time. */
 /* on-screen keyboard keys are always clickable and show a pointer */
 .osk-k { cursor: pointer; pointer-events: auto; }

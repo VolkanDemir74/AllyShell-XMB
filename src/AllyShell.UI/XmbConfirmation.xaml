@@ -1,0 +1,63 @@
+<UserControl x:Class="AllyShell.UI.XmbConfirmation"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="{DynamicResource AllyShellFont}" FontWeight="SemiBold" Foreground="White">
+  <UserControl.Resources>
+    <Style TargetType="Button">
+      <Setter Property="Foreground" Value="White"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="FontSize" Value="19"/>
+      <Setter Property="Width" Value="176"/>
+      <Setter Property="Height" Value="48"/>
+      <Setter Property="Margin" Value="12,0"/>
+      <Setter Property="Focusable" Value="False"/>
+      <EventSetter Event="MouseMove" Handler="OnChoicePointer"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Grid Background="Transparent">
+              <TextBlock x:Name="Label" Text="{TemplateBinding Content}" Opacity=".62"
+                         HorizontalAlignment="Center" VerticalAlignment="Center">
+                <TextBlock.Effect><DropShadowEffect ShadowDepth="0" Color="White" BlurRadius="8" Opacity="0"/></TextBlock.Effect>
+              </TextBlock>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="Tag" Value="selected">
+                <Setter TargetName="Label" Property="Opacity" Value="1"/>
+                <Trigger.EnterActions>
+                  <BeginStoryboard Name="Glow">
+                    <Storyboard AutoReverse="True" RepeatBehavior="Forever">
+                      <DoubleAnimation Storyboard.TargetName="Label" Storyboard.TargetProperty="(UIElement.Effect).(DropShadowEffect.Opacity)"
+                                       From=".58" To="1" Duration="0:0:1.7" AccelerationRatio=".5" DecelerationRatio=".5"/>
+                      <DoubleAnimation Storyboard.TargetName="Label" Storyboard.TargetProperty="(UIElement.Effect).(DropShadowEffect.BlurRadius)"
+                                       From="5" To="13" Duration="0:0:1.7" AccelerationRatio=".5" DecelerationRatio=".5"/>
+                    </Storyboard>
+                  </BeginStoryboard>
+                </Trigger.EnterActions>
+                <Trigger.ExitActions><RemoveStoryboard BeginStoryboardName="Glow"/></Trigger.ExitActions>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </UserControl.Resources>
+  <Viewbox Stretch="Uniform">
+    <Grid Width="1280" Height="720">
+      <Border Margin="0,122,0,108" BorderBrush="#99FFFFFF" BorderThickness="0,1">
+        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,0,0,29">
+          <TextBlock x:Name="Prompt" MaxWidth="850" TextWrapping="Wrap" TextAlignment="Center" FontSize="18" HorizontalAlignment="Center"/>
+          <TextBlock x:Name="Notice" MaxWidth="850" TextWrapping="Wrap" TextAlignment="Center" Opacity=".9"
+                     FontSize="17" Margin="0,14,0,30" HorizontalAlignment="Center"/>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+            <Button x:Name="LeftChoice" Click="OnClick"/>
+            <Button x:Name="RightChoice" Click="OnClick"/>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+      <TextBlock Text="Ⓐ  Onayla" FontFamily="Segoe UI Symbol" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,623,256,0" FontSize="18"/>
+      <TextBlock Text="Ⓑ  Geri" FontFamily="Segoe UI Symbol" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="256,623,0,0" FontSize="18"/>
+    </Grid>
+  </Viewbox>
+</UserControl>

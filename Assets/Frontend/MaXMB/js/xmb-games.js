@@ -568,12 +568,12 @@ export const GameMethods = {
   _gmanDelete(folder) {
     const game = (this._manualGames || []).find((g) => g.folder === folder);
     if (!game) return;
-    this.overlay = this.gameConfirm;
-    this.gameConfirm.open({ icon: game.icon ? assetUrl(game.icon) : "./assets/icons/system/default_game.png",
+    this.overlay = this.confirm;
+    this.confirm.openYesNo({ icon: game.icon ? assetUrl(game.icon) : "./assets/icons/system/default_game.png",
       meta: [gameName(game), game.created ? this._fmtCreated(game.created) : "", game.size || ""].filter(Boolean),
       text: "The installed game will be deleted.\nAre you sure you want to continue?" },
       async (yes) => {
-        this.gameConfirm.close(); this.overlay = null;
+        this.confirm.close(); this.overlay = null;
         if (!yes) return;
         try { await call("game_delete", { folder: game.folder }); }
         catch (e) { this.audio.play("error", 0.4); return; }
@@ -733,10 +733,12 @@ Are you sure you want to continue?`,
         if ((it.game ? this._gameHideTitle(it.game) : this.settings?.behavior?.gameHideTitle) && it._el) it._el.classList.add("bg-notitle");
       };
       im.src = url;
-      (im.decode ? im.decode() : new Promise((r, j) => { im.onload = r; im.onerror = j; })).then(show, () => show());
+      (im.decode ? im.decode() : new Promise((r, j) => { im.onload = r; im.onerror = j; })).then(show, () => { if (im.naturalWidth) show(); });
       this._bgKeep = im;   // (kept so the decoded picture stays in memory while shown)
     }
-    if (it.icon.preview && it._el) {
+    if (/^https:\/\/(?:youtu\.be|(?:www\.|m\.|music\.)?youtube\.com)\//i.test(it.icon.preview || "")) {
+      this._steamIconPreview(it, it.icon.preview);
+    } else if (it.icon.preview && it._el) {
       const gif = /\.gif([?#]|$)/i.test(it.icon.preview);
       const v = document.createElement(gif ? "img" : "video");
       v.src = it.icon.preview; v.className = "preview-vid";
@@ -759,19 +761,23 @@ Are you sure you want to continue?`,
     else if(it.game)logLine("info",`[GameMusic] Playback skipped provider=${g.musicProvider||"none"} mediaIdPresent=${!!g.musicMediaId} userPresent=${!!this.user} enabled=${mc.enabled!==false}`);
   },
   async _autoThemeMusic(game,it){const key=game.folder||game.id;if(!key)return;const tried=(this._themeMusicTried ||= new Set());if(tried.has(key))return;tried.add(key);const c=this._gameThemeCfg(),term=String(c.searchTemplate||"{GameName} Main Theme").replaceAll("{GameName}",game.title||"");try{const rows=await call("game_music_search",{term,fallbackTerms:[`${game.title} Theme Music`,`${game.title} Main Menu Theme`,`${game.title} Soundtrack`]});if(!rows?.length){this._shotFeedback("No Music Found");return;}const row=rows[0];if(row.sourceType==="YouTubeReference"){await call("game_music_set",{folder:game.folder,url:row.url,provider:row.provider,mediaId:row.mediaId,title:row.title,searchQuery:row.searchQuery,manual:false});this._shotFeedback("YouTube reference saved; it is not a playable audio assignment.");return;}await call("game_music_set",{folder:game.folder,url:row.url,provider:row.provider,mediaId:row.mediaId,title:row.title,searchQuery:row.searchQuery,manual:false});game.music=row.url;}catch(e){logLine("warn","automatic theme music search failed",e);}},
-  async _steamIconPreview(it) {
+  async _steamIconPreview(it, youtubeUrl = null) {
     const frame = it._el?.querySelector(".art-frame");
     if (!frame || this._launching || this._inGame) return;
-    const request = this._pendingClip = {};
+    const request = this._pendingClip = { youtubeUrl };
     let src;
     try {
       const active = () => this._pendingClip === request && frame.isConnected && this._stillRevealed(it);
-      const appId = isManualGame(it.game)
-        ? await manualPreviewId(it.game, active, msg => { if (!this.overlay) this._shotFeedback(msg); })
-        : it.game.steamAppId;
-      if (!appId || !active()) return;
-      request.downloading = true;
-      src = await call("steam_microtrailer", { appId: String(appId) });
+      if (youtubeUrl) {
+        src = await call("shortcut_video", { url: youtubeUrl });
+      } else {
+        const appId = isManualGame(it.game)
+          ? await manualPreviewId(it.game, active, msg => { if (!this.overlay) this._shotFeedback(msg); })
+          : it.game.steamAppId;
+        if (!appId || !active()) return;
+        request.downloading = true;
+        src = await call("steam_microtrailer", { appId: String(appId) });
+      }
     }
     catch { return; }
     finally { if (this._pendingClip === request) this._pendingClip = null; else src = null; }
@@ -810,6 +816,7 @@ Are you sure you want to continue?`,
     }
   },
   _stopIconPreview() {
+    if (this._pendingClip?.youtubeUrl) call("shortcut_video", {}).catch(() => {});
     if (this._pendingClip?.downloading) call("steam_microtrailer", {}).catch(() => {});
     this._pendingClip = null;
     this._removeIconPreview();
@@ -978,12 +985,12 @@ Are you sure you want to continue?`,
   // game's icon with its name / date / size under it, the message and Yes / No
   // (No chosen first) on the right
   _gameDelete(game) {
-    this.overlay = this.gameConfirm;
-    this.gameConfirm.open({ icon: game.icon ? assetUrl(game.icon) : "./assets/icons/system/default_game.png",
+    this.overlay = this.confirm;
+    this.confirm.openYesNo({ icon: game.icon ? assetUrl(game.icon) : "./assets/icons/system/default_game.png",
       meta: [gameName(game), game.created ? this._fmtCreated(game.created) : "", game.size || ""].filter(Boolean),
       text: "The installed game will be deleted.\nAre you sure you want to continue?" },
       async (yes) => {
-        this.gameConfirm.close(); this.overlay = null;
+        this.confirm.close(); this.overlay = null;
         if (!yes) return;
         try { await call("game_delete", { folder: game.folder }); }
         catch (e) { this.audio.play("error", 0.4); }

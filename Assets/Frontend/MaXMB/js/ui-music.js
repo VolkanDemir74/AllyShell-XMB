@@ -1,3 +1,4 @@
+import { Confirmation } from "./ui-confirm.js";
 // The Music Player and the Volume Control window (ui.js gathers every ui-*.js)
 import { call, Input } from "./api.js";
 import { PadNav, MUSIC_LINKS, nodeX } from "./padnav.js";
@@ -370,29 +371,18 @@ export class MusicPlayer {
     if (!ok) { this.sfx.play("error", 0.4); this._note("Only songs in the system's Music folder can be deleted"); return; }
     this._wasPlaying = !this.audioEl.paused;
     this.audioEl.pause();
-    this._dlg = { sel: 0, track: t };
-    const host = document.createElement("div");
-    host.className = "mp-dlg-host";
-    host.innerHTML = `<div class="vp-dlg">
-      <div class="vp-dlg-body"><div class="vp-dlg-text">The title that is currently playing will be deleted.<br>Are you sure you want to continue?</div>
-        <div class="vp-dlg-opts"><span class="vp-dlg-opt sel">Yes</span><span class="vp-dlg-opt">No</span></div></div>
-      <div class="vp-dlg-foot"><span><span class="cf-glyph">✕</span>Enter</span><span><span class="cf-glyph">○</span>Back</span></div>
-    </div>`;
-    this.el.appendChild(host); this.el.classList.add("dlg");
+    this.el.classList.add("dlg");
+    this._dlg = new Confirmation(this.sfx).yesNo(this.el, {
+      text: "The title that is currently playing will be deleted.\nAre you sure you want to continue?"
+    }, yes => {
+      this._dlg.close();
+      this._dlg = null;
+      this.el.classList.remove("dlg");
+      if (yes) this._deleteTrack(t);
+      else if (this._wasPlaying) this.audioEl.play().catch(() => {});
+    });
   }
-  _closeDlg(resume) {
-    this._dlg = null; this.el.classList.remove("dlg");
-    const h = this.el.querySelector(".mp-dlg-host"); if (h) h.remove();
-    if (resume && this._wasPlaying) this.audioEl.play().catch(() => {});
-  }
-  async _dlgInput(a) {
-    const d = this._dlg, opts = [...this.el.querySelectorAll(".mp-dlg-host .vp-dlg-opt")];
-    if (a === "left" || a === "right") { d.sel = a === "left" ? 0 : 1; opts.forEach((o, i) => o.classList.toggle("sel", i === d.sel)); this.sfx.play("cursor_up", 0.3); return; }
-    if (a === "back" || (a === "enter" && d.sel === 1)) { this.sfx.play("back", 0.4); this._closeDlg(true); return; }
-    if (a !== "enter") return;
-    this.sfx.play("enter", 0.5);
-    this._closeDlg(false);
-    const t = d.track;
+  async _deleteTrack(t) {
     try { this.audioEl.pause(); this.audioEl.removeAttribute("src"); this.audioEl.load(); } catch (e) {}
     try { await call("music_delete", { path: t.path }); }
     catch (e) { this.sfx.play("error", 0.4); this._load(this._wasPlaying); return; }
@@ -538,7 +528,7 @@ export class MusicPlayer {
   }
   onInput(a) {
     this._wake();
-    if (this._dlg) { this._dlgInput(a); return; }
+    if (this._dlg) { this._dlg.onInput(a); return; }
     // volume mini-window captures the d-pad while open
     if (this.volOpen) {
       switch (a) {

@@ -115,10 +115,6 @@ public partial class MainWindow : Window
         _sound?.StartMusic();
         ShowMainHints();
         _session.StateChanged += state => Dispatcher.Invoke(() => OnSessionStateChanged(state));
-        var clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        clockTimer.Tick += (_, _) => Clock.Text = DateTime.Now.ToString("HH:mm");
-        clockTimer.Start();
-        Clock.Text = DateTime.Now.ToString("HH:mm");
         if (_legacyInputEnabled) Focus();
         else if (_webFrontendReady) XmbWebView.Focus();
     }
@@ -304,6 +300,7 @@ public partial class MainWindow : Window
             }
             catch (Exception logError) { Debug.WriteLine(logError); }
             WebFrontendHost.Visibility = Visibility.Collapsed;
+            FallbackStatus.Visibility = Visibility.Visible;
             _webFrontendReady = false;
             _legacyInputEnabled = true;
         }

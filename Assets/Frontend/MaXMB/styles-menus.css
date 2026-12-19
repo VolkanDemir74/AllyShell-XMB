@@ -47,14 +47,65 @@
   filter: drop-shadow(0 0.2vh 0.6vh rgba(0,0,0,0.5)); animation: xmbSpin 0.9s linear infinite; }
 /* The avatar selector / photo grid draw their own panel: no header/footer rules. */
 .form.avpick::before, .form.avpick::after { display: none; }
-/* Turn-off style confirm: centred title, horizontal options (selected glows),
-   and an X Enter / O Back footer at the bottom. */
-.confirm { text-align: center; }
-.confirm-title { font-size: 2.13vh; font-weight: 400; line-height: 3vh; margin-bottom: 4.1vh; white-space: pre-line; text-shadow: 0 1px 8px rgba(0,0,0,0.5); }
-.confirm-opts { display: flex; justify-content: center; gap: 6.25vw; }
-.confirm-opt { font-family: var(--ui-font); font-size: 2.3vh; line-height: 3vh; color: var(--text); background: none; border: none;
-  cursor: pointer; opacity: 0.75; padding: 0; transition: opacity .2s ease; }
-.confirm-opt.sel { opacity: 1; animation: xmbLabelGlow 3.4s ease-in-out infinite; }
+/* One confirmation surface for system prompts, games, accounts and players. */
+.form.confirmation-host::before, .form.confirmation-host::after { display: none; }
+.xmb-confirm {
+  --unit: min(.078125vw, .138889vh);
+  position: absolute; inset: 0; color: var(--text); pointer-events: auto;
+  font: calc(18 * var(--unit)) var(--ui-font); text-shadow: 0 2px 3px #000b, 0 0 5px #0006;
+}
+.xmb-confirm::before { content: ""; position: absolute; inset: auto 0 83%; border-bottom: 1px solid #ffffff99; }
+.confirm-content {
+  position: absolute; top: 49%; left: 50%; transform: translate(-50%, -50%);
+  width: calc(820 * var(--unit)); text-align: center; display: flex; align-items: center; gap: 4vw;
+}
+.confirm-message { flex: 1; min-width: 0; }
+.confirm-message h2, .confirm-message p {
+  font: inherit; line-height: 1.42; white-space: pre-line; overflow-wrap: anywhere;
+}
+.confirm-message h2 { max-height: 37vh; overflow-y: auto; scrollbar-width: thin; }
+.confirm-message p:not(:empty) { margin-top: .75em; font-size: .92em; opacity: .9; line-height: 1.55; }
+.confirm-content figure { flex: 0 0 29%; min-width: 0; }
+.confirm-content figure span { position: relative; display: inline-block; max-width: 100%; }
+.confirm-content .current-user::before {
+  content: ""; position: absolute; width: 2.4vh; height: 2.4vh; right: calc(100% + .8vw); top: 50%;
+  transform: translateY(-50%); background: url('./assets/icons/system/diamond_indicator.png') center/contain no-repeat;
+}
+.confirm-content figure img { display: block; max-width: 100%; max-height: 20vh; object-fit: contain; }
+.confirm-content .user-picture img { max-height: 10.5vh; }
+.confirm-content .user-picture img.stock-picture { max-height: 6.5vh; }
+.confirm-content figcaption { font-size: .86em; line-height: 1.65; white-space: pre-line; overflow-wrap: anywhere; }
+.confirm-opts { display: flex; justify-content: center; gap: calc(64 * var(--unit)); }
+.confirm-opts:not(:empty) { margin-top: 4.1vh; }
+.confirm-opt {
+  min-width: 7em; padding: .45em .6em; font: inherit; font-size: 1.06em; line-height: 3vh;
+  color: inherit; background: none; border: none; cursor: pointer; opacity: .62; outline: none;
+  text-shadow: inherit; transition: opacity .16s ease;
+}
+.xmb-confirm footer {
+  position: absolute; inset: 85% 0 auto; height: 15%; border-top: 1px solid #ffffff99;
+  display: grid; grid-template-columns: 1fr 1fr; padding: 1vh 30vw 0; align-items: start;
+}
+.xmb-confirm footer button {
+  grid-column: 1; justify-self: center; height: 4.5vh; padding: 0 .7em; cursor: pointer;
+  font: inherit; color: inherit; background: transparent; border: 0; outline: 0; text-shadow: inherit;
+}
+.xmb-confirm footer button[data-key="B"] { grid-column: 2; }
+.xmb-confirm footer button:only-child[data-key="A"] { grid-column: 1/-1; }
+.xmb-confirm footer button::before {
+  content: attr(data-key); display: inline-grid; place-items: center; width: 1.1em; height: 1.1em;
+  border: .1em solid currentColor; border-radius: 50%; font: bold .85em "Segoe UI"; margin-right: .5em;
+}
+.xmb-confirm footer button:is(:hover, :focus-visible) { text-shadow: 0 0 8px currentColor; }
+.confirm-opt.sel, .shortcut-import footer button:is(:hover, :focus-visible) {
+  opacity: 1; animation: xmbLabelGlow 3.4s ease-in-out infinite;
+  filter: drop-shadow(0 0 .2em #ffffff85);
+}
+@media (prefers-reduced-motion: reduce) {
+  .confirm-opt.sel, .shortcut-import footer button:is(:hover, :focus-visible) {
+    animation: none; text-shadow: 0 0 .45em currentColor;
+  }
+}
 /* Turn Off capture: plain ✕ / ○ glyphs just under the lower rule (y 907),
    the two hints 340 px apart */
 .confirm-foot { position: fixed; left: 0; right: 0; top: 82.9vh; display: flex; justify-content: center; gap: 16.6vw; padding-left: 2.3vw; z-index: 72; }

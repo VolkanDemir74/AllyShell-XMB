@@ -1,3 +1,4 @@
+import { Confirmation } from "./ui-confirm.js";
 // PS3-style Photo Viewer.
 //
 //  • △        – the control panel (three rows of icons, the focused icon's name
@@ -705,7 +706,7 @@ export class PhotoViewer {
     let data;
     try { data = this._cropData("image/jpeg"); } catch (e) { this.sfx.play("error", 0.4); return; }
     this.sfx.play("enter", 0.5);
-    this._dialog(`The selected range will be set as the wallpaper.<br>Do you want to continue?`, data, null, async () => {
+    this._dialog(`The selected range will be set as the wallpaper.\nDo you want to continue?`, data, null, async () => {
       this._endCrop();
       try {
         const path = await call("photo_save_wallpaper", { dataUrl: data });
@@ -728,23 +729,15 @@ export class PhotoViewer {
   // ------------------------------------------------------------ dialogs
   // the console's confirmation screen: two rules, the picture with its name /
   // date / size, the message, Yes / No, ✕ Enter / ○ Back
-  _dialog(html, thumb, meta, onYes, onNo) {
-    this.dlg = { sel: 0, onYes, onNo };
+  _dialog(text, icon, meta, onYes, onNo) {
     this.$.root.classList.add("dlg");
-    this.$.layer.innerHTML = `<div class="vp-dlg pv-dlg">
-      ${thumb ? `<div class="vp-dlg-thumb pv-dlg-thumb"><img src="${thumb}" alt=""></div>` : ""}
-      ${meta ? `<div class="pv-dlg-meta">${meta.map((m) => `<div>${esc(m)}</div>`).join("")}</div>` : ""}
-      <div class="vp-dlg-body"><div class="vp-dlg-text">${html}</div>
-        <div class="vp-dlg-opts"><span class="vp-dlg-opt sel">Yes</span><span class="vp-dlg-opt">No</span></div></div>
-      <div class="vp-dlg-foot"><span><span class="cf-glyph">✕</span>Enter</span><span><span class="cf-glyph">○</span>Back</span></div>
-    </div>`;
-  }
-  _closeDlg() { this.dlg = null; this.$.root.classList.remove("dlg"); this.$.layer.innerHTML = ""; }
-  _dlgInput(a) {
-    const d = this.dlg, opts = [...this.$.layer.querySelectorAll(".vp-dlg-opt")];
-    if (a === "left" || a === "right") { d.sel = a === "left" ? 0 : 1; opts.forEach((o, i) => o.classList.toggle("sel", i === d.sel)); this.sfx.play("cursor_up", 0.3); }
-    else if (a === "enter") { const yes = d.sel === 0; this._closeDlg(); this.sfx.play(yes ? "enter" : "back", 0.5); if (yes) d.onYes(); else d.onNo && d.onNo(); }
-    else if (a === "back") { this._closeDlg(); this.sfx.play("back", 0.4); d.onNo && d.onNo(); }
+    this.$.layer.replaceChildren();
+    this.dlg = new Confirmation(this.sfx).yesNo(this.$.layer, { text, icon, meta: meta || [] }, yes => {
+      this.dlg.close();
+      this.dlg = null;
+      this.$.root.classList.remove("dlg");
+      if (yes) onYes(); else onNo?.();
+    });
   }
   async _askDelete() {
     const it = this.item;
@@ -755,7 +748,7 @@ export class PhotoViewer {
     const size = it.size ? (it.size >= 1048576 ? `${(it.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(it.size / 1024))} KB`) : "";
     const nm = noExt(it.title || it.name || "");
     this.sfx.play("enter", 0.5);
-    this._dialog(`The image will be deleted.<br>Are you sure you want to continue?`, this._url, [nm, d ? this._fmt(d) : "", size].filter(Boolean), async () => {
+    this._dialog(`The image will be deleted.\nAre you sure you want to continue?`, this._url, [nm, d ? this._fmt(d) : "", size].filter(Boolean), async () => {
       try { await call("photo_delete", { path: it.path }); } catch (e) { this.sfx.play("error", 0.4); this._box("delete", "The image couldn't be deleted.", 3000); return; }
       this.opts.onDeleted && this.opts.onDeleted(it);
       this.rots.delete(it);
@@ -850,7 +843,7 @@ export class PhotoViewer {
 
   // ------------------------------------------------------------ input
   onInput(a) {
-    if (this.dlg) { this._dlgInput(a); return; }
+    if (this.dlg) { this.dlg.onInput(a); return; }
     if (this.crop) { this._cropInput(a); return; }
     if (this.popup && this.menuOn) { this._popInput(a); return; }
     const s = this.slide;

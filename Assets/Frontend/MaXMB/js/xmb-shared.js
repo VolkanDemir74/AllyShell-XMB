@@ -986,7 +986,7 @@ function folderFit(url, kind, hasThumb, scale = 1) {
 export function itemIcon(it) {
   if (it.kind === "game" || (it.icon && it.icon.gameArt)) {
     const art = it.icon.art;
-    return `<div class="art-frame${it.icon.artCls ? " " + it.icon.artCls : ""}">${art ? `<img class="art-img${it.icon.disc ? " disc-img" : ""}" src="${art}" alt="">` : ""}</div>`;
+    return `<div class="art-frame${it.icon.artCls ? " " + it.icon.artCls : ""}">${art ? `<img class="art-img${it.icon.disc ? " disc-img" : ""}" src="${esc(art)}" alt="">` : ""}</div>`;
   }
   // media grouping folder (Folders.zip): the NORMAL folder graphic sits behind
   // the first item's cover/thumbnail; if that first item has no thumbnail, the

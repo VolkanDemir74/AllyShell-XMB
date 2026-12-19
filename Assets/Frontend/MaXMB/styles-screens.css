@@ -255,7 +255,4 @@ body.psn-loading #infobox { visibility: visible !important; z-index: 72; }
 .il-autolog { display: block; margin-top: 0.25vh; }
 /* (the Instant Advance arrow without its shadow, IMG_3603: ~1.25vh tall) */
 .il-autolog img { height: 1.25vh; width: auto; display: block; filter: none; }
-/* the log in / log out questions: ◆ beside the logged-in user's icon */
-.gd-diamond { position: absolute; width: 2.4vh; height: 2.4vh; transform: translate(-100%, -50%); top: 50%;
-  background: url('./assets/icons/system/diamond_indicator.png') left center / auto 100% no-repeat; }
 

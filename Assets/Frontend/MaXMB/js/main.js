@@ -40,21 +40,8 @@ const keepLook = settings.behavior?.keepBootLook !== false;
 const wave = new WaveBackground(document.getElementById("wave"), { guard: waveGuard, style: keepLook ? (settings.bootLook?.waveEngine || settings.graphics?.waveStyle) : undefined });
 // (the rest of the look before anyone signs in: xmb.js start, _bootLookApply)
 wave.resetWaveParams();
-const infobox = new InfoBox(document.getElementById("infobox"));
-if (window.__ALLY_SHELL__) {
-  let readingPower = false;
-  const refreshPower = async () => {
-    if (readingPower || document.hidden || !document.hasFocus()) return;
-    readingPower = true;
-    try { infobox.setBattery(await call("battery_status")); }
-    catch { infobox.setBattery(null); }
-    finally { readingPower = false; }
-  };
-  window.addEventListener("focus", refreshPower);
-  document.addEventListener("visibilitychange", refreshPower);
-  setInterval(refreshPower, 10000);
-  refreshPower();
-}
+const infobox = new InfoBox(document.getElementById("infobox"),
+  window.__ALLY_SHELL__ ? () => call("battery_status") : null);
 
 // apply system-wide volumes + brightness + time format from saved settings at boot
 audio.setMasterVolume((settings.behavior?.volume ?? 100) / 100);
@@ -346,6 +333,7 @@ window.addEventListener("focus", () => { _focusedAt = performance.now(); });
 window.addEventListener("keydown", (e) => {
   audio.unlock();
   Input.lastKind = "keyboard";
+  if (xmb.overlay?.handleKeyDown?.(e)) return;
   if (document.body.classList.contains("game-ambient")) {
     xmb._armIdle();
     bootKeys.add(e.code); // ignore repeats until keyup

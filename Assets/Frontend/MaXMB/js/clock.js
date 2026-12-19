@@ -6,10 +6,24 @@
 import { avatarSrc } from "./ui.js";
 
 export class InfoBox {
-  constructor(el) {
+  // One persistent status box serves the XMB and its full-screen menus.
+  constructor(el, readBattery = null) {
     this.el = el; this.avatar = null; this.friends = 0; this.plus = false; this.timeFormat = "24";
     this.dateFormat = "DD/MM/YYYY";
-    this._build(); this._tick(); setInterval(() => this._tick(), 10000);
+    this._build();
+    let readingPower = false;
+    const refresh = async () => {
+      this._tick();
+      if (!readBattery || readingPower || document.hidden || !document.hasFocus()) return;
+      readingPower = true;
+      try { this.setBattery(await readBattery()); }
+      catch { this.setBattery(null); }
+      finally { readingPower = false; }
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    setInterval(refresh, 10000);
+    refresh();
   }
   setTimeFormat(fmt) { this.timeFormat = fmt === "12" ? "12" : "24"; this._tick(); }
   setDateFormat(fmt) { this.dateFormat = ["DD/MM/YYYY", "MM/DD/YYYY", "YYYY/MM/DD"].includes(fmt) ? fmt : "DD/MM/YYYY"; this._tick(); }

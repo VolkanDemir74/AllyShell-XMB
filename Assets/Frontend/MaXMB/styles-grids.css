@@ -118,7 +118,7 @@ body.in-game > :not(#fadeblack) { visibility: hidden !important; }
    unblurred (redoing a full-screen blur on every frame is heavy without a capable graphics card),
    with the same shade over it as with the blur -- not a darker one: the big card, the sheets and
    the dialogs looked much darker with it Off than On */
-body.nomenublur .form, body.nomenublur .form.show, body.nomenublur .loading, body.nomenublur .colorpick, body.nomenublur .browser, body.nomenublur .vp-dlg {
+body.nomenublur .form, body.nomenublur .form.show, body.nomenublur .loading, body.nomenublur .colorpick, body.nomenublur .browser, body.nomenublur .xmb-confirm {
   backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
 
 /* Hide HUD (F10): only the background stays (the wave, the theme / wallpaper,
@@ -133,7 +133,7 @@ body.hud-off #xmb > :not(.bg-layer) {
 /* glowing labels that are scrolling (marquee): the glow as a filter, so the
    label's clipping box never shows */
 .gm-item.sel .gm-label.mq-run, .plp-row.sel .plp-label.mq-run, .ic-row.cur .ic-rt.mq-run,
-.confirm-opt.sel.mq-run, .pv-popi.sel.mq-run, .vp-dlg-opt.sel.mq-run {
+.confirm-opt.sel.mq-run, .pv-popi.sel.mq-run {
   animation-name: xmbLabelGlowF;
 }
 
