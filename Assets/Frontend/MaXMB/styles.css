@@ -280,12 +280,12 @@ body.menu-open #infobox .ib-profile, body.booting #infobox .ib-profile { visibil
    The mouse stays usable throughout. */
 body.hide-cursor, body.hide-cursor * { cursor: none !important; }
 
-/* Keep the same live XMB status box and background throughout the update. */
-body.updating-system #xmb > :not(.bg-layer) { visibility: hidden; }
+/* Keep only the live status box above the solid update screen. */
+body.updating-system #xmb > * { visibility: hidden; }
 body:has(.shortcut-import, .xmb-confirm) #infobox {
   visibility: visible; z-index: 100001; pointer-events: none;
 }
-.xmb-confirm.ally-update { position: fixed; z-index: 100000; }
+.xmb-confirm.ally-update { position: fixed; z-index: 100000; background: #737373; color: white; }
 .update-page header {
   position: absolute; inset: auto 0 83% 0; padding: 0 4.25vw .75vh;
   font-size: calc(20 * var(--unit));
@@ -647,6 +647,18 @@ body:has(#sidemenu.show) .item-shortcut.sel .d-sub { max-width: 23.5vw; }
 /* PlayStation®Home: the same rectangle as What's New / the Store, shorter
    (its title and two lines, the text right under the title) */
 .item-detail.dp-home .dp-body { margin-top: 1.6vh; }
+.home-story { display: flex; align-items: center; gap: 1.4vw; margin-top: 2vh;
+  text-shadow: 0 .15vh .4vh #0008; animation: home-story-in .45s ease-out; }
+.home-copy { flex: 1; min-width: 0; }
+.home-source, .home-price { font-size: var(--dp-body, 2.25vh); line-height: 3.15vh; }
+.home-source { opacity: .85; }
+.home-headline { font-size: var(--title-size, 2.94vh); font-weight: 600; line-height: 1.2;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+  overflow-wrap: anywhere; margin: .65vh 0; }
+.home-story-art { width: 23vw; aspect-ratio: 460 / 215; background: center / cover no-repeat;
+  filter: drop-shadow(0 .25vh .45vh #0005); }
+.home-pages { font-size: 1.35vh; letter-spacing: .22vw; opacity: .85; margin-top: 1.4vh; }
+@keyframes home-story-in { from { opacity: 0; } to { opacity: 1; } }
 /* PS Home (Original Version): its background picture has the console's own
    rectangle in it (lines at y 416 and 619 @1080): ours sits exactly on it */
 .item-detail.d-panel.dp-home:not(.dp-plain) { height: 18.98vh; margin-top: -0.1vh; }

@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.IO;
-using System.IO.MemoryMappedFiles;
 using System.Windows;
 
 namespace AllyShell.UI.Updates;
@@ -12,20 +11,13 @@ internal static class UpdateInstaller
     private static string Ready(Guid id) => $@"Local\AllyShell.Update.{id:N}";
 
     internal static async Task StartAsync(ReleasePackage package, IProgress<long> progress,
-        Func<Task<byte[]?>> captureTheme, CancellationToken token)
+        CancellationToken token)
     {
         var id = Guid.NewGuid();
         var work = Directory.CreateDirectory(Work(id)).FullName;
         try
         {
             await GitHubUpdates.DownloadAsync(package, work, progress, token);
-            var theme = await captureTheme();
-            using var shared = MemoryMappedFile.CreateNew(Ready(id) + ".Theme", sizeof(int) + (theme?.Length ?? 0));
-            using (var writer = new BinaryWriter(shared.CreateViewStream()))
-            {
-                writer.Write(theme?.Length ?? 0);
-                if (theme != null) writer.Write(theme);
-            }
             token.ThrowIfCancellationRequested();
             using var ready = new EventWaitHandle(false, EventResetMode.AutoReset, Ready(id));
             var staged = Path.Combine(work, "app");
@@ -73,12 +65,6 @@ internal static class UpdateInstaller
             if (!File.Exists(Path.Combine(target, "AllyShell.UI.dll"))) return true;
             using var ready = EventWaitHandle.OpenExisting(Ready(id));
             var screen = new InstallWindow();
-            using (var shared = MemoryMappedFile.OpenExisting(Ready(id) + ".Theme", MemoryMappedFileRights.Read))
-            using (var reader = new BinaryReader(shared.CreateViewStream(0, 0, MemoryMappedFileAccess.Read)))
-            {
-                var length = reader.ReadInt32();
-                if (length > 0) screen.SetTheme(reader.ReadBytes(length));
-            }
             screen.Run(progress =>
             {
                 ready.Set();

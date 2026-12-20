@@ -277,7 +277,7 @@ export class AudioManager {
     const a = new Audio(url);
     a.loop = true; a.volume = volume * this.musicVol * this.master;
     // (a game's own music is playing: this waits until it stops, see stopPreview)
-    if (!this.preview) a.play().catch(() => {});
+    if (!this.preview && !this.updating) a.play().catch(() => {});
     this.bg = a;
   }
   stopMusic() {
@@ -333,7 +333,7 @@ export class AudioManager {
     // a game's own music is playing (the song before just ended as it
     // started): the next song waits until it stops, never on top of it
     if (this.preview) return;
-    a.play().catch(() => next(true));
+    if (!this.updating) a.play().catch(() => next(true));
   }
   // "Play Audio in Background" = Off: pause the bg/preview channels when the app
   // loses focus, and resume them when it returns.
@@ -346,7 +346,9 @@ export class AudioManager {
   resumeFromBackground() {
     if (this._inGame) return;          // a game is running: silent until the user is back
     this._bufMuted = false; this._bufLevel();
-    for (const a of this._bgSuspend || []) a.play().catch(() => {});
+    for (const a of this._bgSuspend || []) {
+      if (!this.updating && (a === this.bg || a === this.preview)) a.play().catch(() => {});
+    }
     this._bgSuspend = [];
   }
   // A game was started: every sound stops (whatever Play Audio in Background
@@ -391,6 +393,7 @@ export class AudioManager {
   // always: plays even with Background Music off (a game's own music is the
   // game's, not the background music)
   playPreview(url, volume = 0.5, always = false, loop = true, fallbackUrl = null) {
+    if (this.updating) return;
     const musicLog = (level, message) => { console[level === "error" ? "error" : "debug"](`[GameMusic] ${message}`); const write=window.__ALLY_SHELL__?.invoke?.("log_write", { level, msg:`[GameMusic] ${message}` }); if(write)write.catch(error=>console.error("[GameMusic] log_write failed",error)); else console.error("[GameMusic] log_write bridge unavailable"); };
     if (this._inGame) { musicLog("warn", "playPreview skipped reason=in-game"); return; }
     if (this.hold) { musicLog("warn", "playPreview skipped reason=audio-hold"); return; }
@@ -446,7 +449,9 @@ export class AudioManager {
       }
     }
     if (!keepBgPaused && this.bg && this.musicEnabled) {
-      const resume = () => this.bg.play().catch(() => {});
+      const resume = () => {
+        if (!this.updating && this.bg && !this.preview) this.bg.play().catch(() => {});
+      };
       if (current && !immediate) setTimeout(resume, 320); else resume();
     }
   }

@@ -1,6 +1,4 @@
 using System.Windows;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
 
 namespace AllyShell.UI.Updates;
 
@@ -9,18 +7,6 @@ public partial class InstallWindow : Window
     public InstallWindow()
     {
         InitializeComponent();
-    }
-
-    internal void SetTheme(byte[] frame)
-    {
-        using var stream = new System.IO.MemoryStream(frame);
-        var bitmap = new BitmapImage();
-        bitmap.BeginInit();
-        bitmap.CacheOption = BitmapCacheOption.OnLoad;
-        bitmap.StreamSource = stream;
-        bitmap.EndInit();
-        Background = new ImageBrush(bitmap) { Stretch = Stretch.Fill };
-        FallbackHeader.Visibility = Visibility.Collapsed;
     }
 
     internal void Run(Action<IProgress<int>> install)

@@ -87,10 +87,10 @@ export const SectionMethods = {
     const cols = [...base];
     const built = await Promise.all(secs.map((s) => this._sectionColumn(s)));
     let pending = secs.map((s, i) => ({ s, col: built[i] }));
-    // each section goes right after the column it was placed after ("^" = first of all)
+    // Home remains the leftmost category even for older custom layouts.
     for (let guard = 0; pending.length && guard < 30; guard++) {
       pending = pending.filter(({ s, col }) => {
-        if (s.after === "^") { cols.splice(0, 0, col); return false; }
+        if (s.after === "^") { cols.splice(cols[0]?.id === "home" ? 1 : 0, 0, col); return false; }
         if (!s.after) { cols.splice(1, 0, col); return false; }
         const k = cols.findIndex((c) => c.id === s.after);
         if (k < 0) return true;

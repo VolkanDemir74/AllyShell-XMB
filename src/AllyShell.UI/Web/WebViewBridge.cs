@@ -167,7 +167,7 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
             id = request["id"]?.GetValue<string>();
             var command = request["command"]?.GetValue<string>()
                 ?? throw new InvalidDataException("Missing command.");
-            if ((command.StartsWith("update_", StringComparison.Ordinal) || command.StartsWith("shortcut_", StringComparison.Ordinal)) &&
+            if ((command == "steam_home" || command.StartsWith("update_", StringComparison.Ordinal) || command.StartsWith("shortcut_", StringComparison.Ordinal)) &&
                 new Uri(e.Source).GetLeftPart(UriPartial.Path) != "https://allyshell.local/index.html")
                 throw new UnauthorizedAccessException();
             var result = await DispatchAsync(command, request["args"] as JsonObject ?? new JsonObject());
@@ -183,6 +183,8 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
     {
         switch (command)
         {
+            case "steam_home":
+                return await SteamHome.LoadAsync(args["apps"] as JsonArray);
             case "app_info":
                 return new { name = "AllyShell", version = GitHubUpdates.Current.ToString(), contentRoot = AppContext.BaseDirectory,
                     armouryButtons = ArmouryButtons.Supported };
@@ -199,7 +201,7 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
                     try
                     {
                         var progress = new Progress<long>(bytes => _ = EmitAsync("update-progress", bytes));
-                        await UpdateInstaller.StartAsync(package, progress, CaptureUpdateThemeAsync, download.Token);
+                        await UpdateInstaller.StartAsync(package, progress, download.Token);
                         ((MainWindow)window).AllowExit = true;
                         ShutdownApplication();
                     }
@@ -352,35 +354,6 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
                 return null;
             default:
                 throw new UnauthorizedAccessException($"Bridge command is not allowed: {command}");
-        }
-    }
-
-    // Keep the user's XMB background, clock and header visible while the
-    // WebView process closes. The frame is transferred in memory only.
-    private async Task<byte[]?> CaptureUpdateThemeAsync()
-    {
-        var core = webView.CoreWebView2;
-        if (core == null || !window.IsVisible) return null;
-        try
-        {
-            var hidden = await core.ExecuteScriptAsync("""
-                (() => {
-                  const panel = document.querySelector(".ally-update.update-page > div");
-                  if (!panel) return false;
-                  panel.style.visibility = "hidden";
-                  return true;
-                })()
-                """);
-            if (hidden != "true") return null;
-            await Task.Delay(80);
-            using var frame = new MemoryStream();
-            await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Jpeg, frame);
-            return frame.ToArray();
-        }
-        catch (Exception ex) { Debug.WriteLine(ex); return null; }
-        finally
-        {
-            await core.ExecuteScriptAsync("document.querySelector('.ally-update.update-page > div')?.style.removeProperty('visibility')");
         }
     }
 

@@ -283,8 +283,10 @@ export const SettingsMethods = {
     return BASE_COLUMNS.map((id) => ({ kind:"drill", title:c.categoryNames?.[id] || defaults[id] || id, icon:SI, children:[
       { kind:"action", act:`cat_toggle::${id}`, title:["home","settings"].includes(id) ? "Always Visible" : (hidden.has(id) ? "Show Category" : "Hide Category"), icon:SI },
       { kind:"action", act:`cat_rename::${id}`, title:"Rename", icon:SI },
-      { kind:"action", act:`cat_left::${id}`, title:"Move Left", icon:SI },
-      { kind:"action", act:`cat_right::${id}`, title:"Move Right", icon:SI },
+      ...(id === "home" ? [] : [
+        { kind:"action", act:`cat_left::${id}`, title:"Move Left", icon:SI },
+        { kind:"action", act:`cat_right::${id}`, title:"Move Right", icon:SI },
+      ]),
       { kind:"action", act:`cat_reset::${id}`, title:"Reset Category", icon:SI },
     ] }));
   },

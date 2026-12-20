@@ -3,10 +3,10 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:ui="clr-namespace:AllyShell.UI"
         Title="AllyShell" WindowStyle="None" ResizeMode="NoResize"
-        WindowStartupLocation="CenterScreen" WindowState="Maximized" Background="#101720"
+        WindowStartupLocation="CenterScreen" WindowState="Maximized" Background="#737373"
         FontFamily="{DynamicResource AllyShellFont}" Foreground="White">
   <Grid>
-    <Grid x:Name="FallbackHeader">
+    <Grid>
       <Grid.RowDefinitions>
         <RowDefinition Height="17*"/><RowDefinition Height="68*"/><RowDefinition Height="15*"/>
       </Grid.RowDefinitions>

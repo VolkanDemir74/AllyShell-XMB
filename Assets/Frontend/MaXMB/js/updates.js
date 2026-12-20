@@ -79,6 +79,9 @@ export class UpdateMenu {
       this.dialog.content.append(this.bar);
       document.body.classList.add("updating-system");
       this.xmb.overlay = this;
+      this.xmb.audio.updating = true;
+      this.xmb._cancelSelectionMedia(true);
+      this.xmb.audio.bg?.pause();
     }
     this.state = state;
     this.bar.hidden = state !== "download" && state !== "install";
@@ -114,7 +117,11 @@ export class UpdateMenu {
     document.body.classList.remove("updating-system");
     this.dialog.close();
     this.dialog = this.el = this.state = null;
-    if (this.xmb.overlay === this) this.xmb.overlay = null;
+    this.xmb.audio.updating = false;
+    if (this.xmb.overlay === this) {
+      this.xmb.overlay = null;
+      this.xmb._onSelect();
+    }
   }
 
   async install() {

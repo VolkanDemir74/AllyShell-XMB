@@ -139,6 +139,10 @@ export const GameMethods = {
     const open = top.items[top.sel];
     top.items = home.items;
     top.sel = Math.min(top.sel, home.items.length - 1);
+    if (open?.feedType) {
+      const index = home.items.findIndex(x => x.feedType === open.feedType);
+      if (index >= 0) top.sel = index;
+    }
     if (inner && open?.children) {
       // Continue or an empty Favorites folder may have disappeared above us.
       const index = home.items.findIndex((x) => x.children && x.title === open.title);
@@ -826,9 +830,9 @@ Are you sure you want to continue?`,
     this._pendingClip = null;
     this._removeIconPreview();
   },
-  _stopGameMedia() {
+  _stopGameMedia(updating = false) {
     this._stopIconPreview();
-    this.audio.stopPreview();
+    this.audio.stopPreview(updating, updating);
   },
 
   // ------------------------------------------------------------- game menus

@@ -16,6 +16,7 @@ import { BASE_COLUMNS, CARD_COMPACT_X, CARD_X, CAT_GAP, CAT_GAP_SEL, CAT_SEL_Y, 
 import { GameInfo, GameMenu } from "./gamemenu.js";
 import { IconChooser, UserInfo } from "./usermenus.js";
 import { Input, call, cmpNatural } from "./api.js";
+import { HomeFeed } from "./home-feed.js";
 import { PhotoViewer } from "./photoviewer.js";
 import { SECTION_MODES, SectionMethods } from "./sections.js";
 import { VideoPlayer } from "./videoplayer.js";
@@ -39,6 +40,7 @@ import { SteamFriendMethods } from "./steamfriends.js";
 const SMOOTH_TAU = (1000 / 30) / Math.log(1 / 0.6);
 export class Xmb {
   constructor(audio, wave, cbs) {
+    this.homeFeed = new HomeFeed(this);
     this.audio = audio; this.wave = wave; this.cbs = cbs;
     // Icon Color "Original" follows the background: re-tint the icons when its
     // colour changes (and check every minute, for Month and Time Colors)
@@ -213,7 +215,7 @@ export class Xmb {
     const cols = [];
     const menu = this.settings?.menu || {};
     const configured = Array.isArray(menu.categoryOrder) ? menu.categoryOrder : [];
-    const ordered = [...configured.filter((id) => BASE_COLUMNS.includes(id)), ...BASE_COLUMNS.filter((id) => !configured.includes(id))];
+    const ordered = [...new Set(["home", ...configured.filter(id => BASE_COLUMNS.includes(id)), ...BASE_COLUMNS])];
     for (const id of ordered) {
       if (!(["home", "settings"].includes(id)) && menu.hiddenCategories?.includes(id)) continue;
       const col = await this._buildColumn(id, games);
@@ -237,15 +239,16 @@ export class Xmb {
       case "home": {
         const ordered = [...(games || [])].sort((a,b)=>(Date.parse(b.lastPlayedAt||0)||0)-(Date.parse(a.lastPlayedAt||0)||0)||cmpNatural(String(a.title),String(b.title)));
         const entries = ordered.map((g) => this._gameEntry(g));
-        const items = [];
+        const [featured, deals, news] = this.homeFeed.items(ordered);
+        const items = [featured];
         const continued = ordered.find((g)=>g.lastPlayedAt);
         if (continued) { const e=this._gameEntry(continued); items.push({ ...e, title: `Continue: ${e.title}` }); }
-        if (entries.length) items.push({ kind: "drill", title: "All Games", sub: `${entries.length} Titles`, icon: { sys: "icon_game.png" }, children: entries });
+        items.push(deals, news);
         const favorites = (games || []).filter((g) => g.isFavorite).map((g) => this._gameEntry(g));
         if (favorites.length) items.push({ kind:"drill", title:"Favorites", sub:`${favorites.length} Titles`, icon:{sys:"icon_game.png"}, children:favorites });
         const recent=ordered.filter((g)=>g.lastPlayedAt).map((g)=>this._gameEntry(g));
         if (recent.length) items.push({ kind:"drill", title:"Recently Played", sub:"", icon:{sys:"icon_history.png"}, children:recent.slice(0,10) });
-        if (!items.length) items.push({ kind: "ph", title: "No games found", sub: "Add a game from Settings > Game Library", icon: { sys: "default_game.png" } });
+        if (entries.length) items.push({ kind: "drill", title: "All Games", sub: `${entries.length} Titles`, icon: { sys: "icon_game.png" }, children: entries });
         return { id: "home", label: "Home", icon: "tex_user.png", items };
       }
       case "users": {
@@ -933,7 +936,8 @@ export class Xmb {
   _showPanel(it, sx, h, title, sub) {
     const d = this.$detail;
     const w = this.root.clientWidth;
-    const html = `<div class="dp-title">${esc(title || "")}</div><div class="dp-body">${esc(sub || "")}</div>`;
+    const html = it.panel === "featured" ? this.homeFeed.render(esc)
+      : `<div class="dp-title">${esc(title || "")}</div><div class="dp-body">${esc(sub || "")}</div>`;
     d.style.left = `${sx + (150 / 1920) * w}px`;
     d.style.top = `${h * (417 / 1080)}px`;
     d.classList.toggle("dp-gallery", it.act === "photogallery" || /gallery/i.test(it.title || ""));
@@ -956,13 +960,24 @@ export class Xmb {
   }
 
   // --------------------------------------------------------- selection FX
+  _cancelSelectionMedia(updating = false) {
+    clearTimeout(this.dwellTimer);
+    clearTimeout(this._musicPrepareTimer);
+    this._musicPrepareSeq = (this._musicPrepareSeq || 0) + 1;
+    this._musicPrepared = null;
+    this.audio.discardPreparedPreview?.();
+    this._stopGameMedia(updating);
+    this._reveal = false;
+  }
   _onSelect() {
+    this.homeFeed.stop();
+    if (this.updates?.dialog) return;
     this._syncGlowPulse();
     // (Steam friends: the levels of the ones near the cursor, steamfriends.js)
     if (this.columns && this.columns[this.selCat]?.id === "friends" && this._sfLevelsNear) this._sfLevelsNear();
     if (window.__syncGlows) window.__syncGlows();   // (main.js: every glow on one clock)
     this._armIdle();
-    clearTimeout(this.dwellTimer); clearTimeout(this._musicPrepareTimer); this._musicPrepareSeq=(this._musicPrepareSeq||0)+1; this._musicPrepared=null; this.audio.discardPreparedPreview?.(); this._stopGameMedia(); this._reveal = false;
+    this._cancelSelectionMedia();
     const it = this._level().items[this._level().sel]; this._musicSelectedAt=performance.now();
     // the disc game shows the disc (no background or music) for its first 3 s
     // selected, then its own icon (or GIF), background and music
@@ -980,6 +995,7 @@ export class Xmb {
     this.wave.setHidden(false); this.$bg.classList.remove("show", "shortcut-bg"); this.$bg.style.backgroundImage = "";
     if (!it) { this._applyBgMusic(); this._refreshDetail(); return; }
     this._applyBgMusic();
+    if (it.panel === "featured") this.homeFeed.start();
     if (it.kind === "game" || it.extra) {
       const prepareSeq=this._musicPrepareSeq;
       this._musicPrepareTimer=setTimeout(()=>this._prepareGameMusic?.(it,prepareSeq),250);
@@ -1264,6 +1280,10 @@ export class Xmb {
 
   // ------------------------------------------------------------- PSN flow
   _runAction(act, it) {
+    if (act === "home_feature" || act === "home_link") {
+      this.audio.play("enter", 0.6);
+      return act === "home_feature" ? this.homeFeed.open() : this._openWebApp(it.url);
+    }
     if (act && act.startsWith("bgpl_new::")) return this._bgPlaylistNew(act.slice(10));
     if (act && act.startsWith("bgpl_edit::")) { const [w, i] = act.slice(11).split("::"); return this._bgPlaylistEdit(w, parseInt(i, 10)); }
     if (act && act.startsWith("bgpl_del::")) { const [w, i] = act.slice(10).split("::"); return this._bgPlaylistDelete(w, parseInt(i, 10)); }
@@ -1449,9 +1469,10 @@ export class Xmb {
     return this._categoryApply();
   }
   _categoryMove(id, delta) {
-    const c = this._menuConfig(), order = [...(c.categoryOrder || BASE_COLUMNS)];
+    if (id === "home") return;
+    const c = this._menuConfig(), order = [...new Set(["home", ...(c.categoryOrder || BASE_COLUMNS)])];
     for (const x of BASE_COLUMNS) if (!order.includes(x)) order.push(x);
-    const at = order.indexOf(id), to = Math.max(0, Math.min(order.length - 1, at + delta));
+    const at = order.indexOf(id), to = Math.max(1, Math.min(order.length - 1, at + delta));
     if (at >= 0 && at !== to) { order.splice(at, 1); order.splice(to, 0, id); c.categoryOrder = order; }
     return this._categoryApply();
   }
