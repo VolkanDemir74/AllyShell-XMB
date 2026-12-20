@@ -54,7 +54,7 @@ public partial class MainWindow
         _tray.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) ShowShell(); };
         _inTray = forceTray || (_startMinimized && !afterUpdate);
         _armouryButtons = new ArmouryButtons(
-            () => Dispatcher.InvokeAsync(() => { if (_armouryHome) ArmouryHome(); }),
+            () => { if (_armouryHome) ArmouryHome(); },
             message => _webBridge?.LogGamepad(message));
         _armouryButtons.Enable(_armouryHome);
         StartController();

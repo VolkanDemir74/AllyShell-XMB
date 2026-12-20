@@ -9,6 +9,7 @@ public partial class MainWindow
 {
     internal bool GuideHomeEnabled { get; set; } = true;
     private long _nextGuidePress;
+    private long _pendingArmouryUntil;
     private GameHomeWindow? _home;
     private HwndSource? _homeSource;
     private const int HomeHotKey = 0x414C;
@@ -52,6 +53,12 @@ public partial class MainWindow
             _lastGameWindow = foreground;
             _resumeUntil = 0;
             SwitchGameInput(true);
+            if (_pendingArmouryUntil != 0)
+            {
+                var pending = Environment.TickCount64 < _pendingArmouryUntil;
+                _pendingArmouryUntil = 0;
+                if (pending && _armouryHome) ToggleHome();
+            }
         }
         else if (ShellHasForeground && _externalInputSuspended)
         {
@@ -106,6 +113,7 @@ public partial class MainWindow
         _externalInputSuspended = suspended;
         _padPresses.Clear();
         _nextGuidePress = 0;
+        _pendingArmouryUntil = 0;
         _gameFocus.Stop();
         _gameFocus.Tick -= CheckGameFocus;
         _lastGameWindow = 0;
@@ -157,11 +165,7 @@ public partial class MainWindow
                 if (_guideShell) _webBridge?.ReturnFromProgram();
                 return;
             }
-            // A virtual pad can report the same press slightly later.
-            var now = Environment.TickCount64;
-            if (!GuideHomeEnabled || now < _nextGuidePress) return;
-            _nextGuidePress = now + 250;
-            ToggleHome();
+            if (GuideHomeEnabled) ToggleControllerHome();
             return;
         }
         if (_home is { IsVisible: true } menu && HomeOwnsPad(menu))
@@ -190,13 +194,24 @@ public partial class MainWindow
         // The dedicated ASUS button has its own setting, independent of Xbox/PS.
         if (_home != null || _webBridge?.WebAppActive == true || _webBridge?.HomeAvailable == true ||
             RecoverForegroundGame())
-            ToggleHome();
+            ToggleControllerHome(armoury: true);
         else if (_externalInputSuspended) _webBridge?.ReturnFromProgram();
         else ShowShell();
     }
 
-    private void ToggleHome()
+    private void ToggleControllerHome(bool armoury = false)
     {
+        // A virtual Guide event and the ASUS event can describe one press.
+        var now = Environment.TickCount64;
+        if (now < _nextGuidePress) return;
+        var previous = _home;
+        ToggleHome(armoury);
+        if (_home != previous) _nextGuidePress = now + 250;
+    }
+
+    private void ToggleHome(bool armoury = false)
+    {
+        _pendingArmouryUntil = 0;
         if (_home != null)
         {
             if (HomeOwnsPad(_home)) _home.ResumeGame();
@@ -209,8 +224,13 @@ public partial class MainWindow
         {
             // Focus may briefly be on the desktop or shell during a mode switch.
             // Never replace an unrecognized game with the XMB.
-            if (target != 0 && target != HomeNative.GetShellWindow() && !ShellHasForeground) return;
-            target = IsTrackedWindow(_lastGameWindow) ? _lastGameWindow : _webBridge?.FindGameWindow() ?? 0;
+            if (target == 0 || target == HomeNative.GetShellWindow() || ShellHasForeground)
+                target = IsTrackedWindow(_lastGameWindow) ? _lastGameWindow : _webBridge?.FindGameWindow() ?? 0;
+            else target = 0;
+            // A temporary overlay can take focus at the instant of the WMI event.
+            // Retry only if the tracked game itself comes back to the foreground.
+            if (target == 0 && armoury && _externalInputSuspended)
+                _pendingArmouryUntil = Environment.TickCount64 + 1000;
             if (target == 0 && ShellHasForeground) SwitchGameInput(false);
         }
         if (target == 0 || HomeNative.GetWindowThreadProcessId(target, out var pid) == 0) return;

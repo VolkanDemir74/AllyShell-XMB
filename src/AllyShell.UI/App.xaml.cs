@@ -36,8 +36,8 @@ public partial class App
         if (e.Args.FirstOrDefault() == ArmouryButtons.WorkerArg)
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
-            await Task.Run(() => ArmouryButtons.Run(e.Args));
-            Shutdown();
+            var exitCode = await Task.Run(() => ArmouryButtons.Run(e.Args));
+            Shutdown(exitCode);
             return;
         }
         if (Updates.UpdateInstaller.HandleStartup(e.Args))

@@ -3,6 +3,7 @@ using System.IO;
 using System.Management;
 using System.Threading;
 using Microsoft.Win32;
+using Windows.System;
 
 namespace AllyShell.UI;
 
@@ -15,8 +16,10 @@ internal sealed class ArmouryButtons(Action home, Action<string> log) : IDisposa
     private static string Channel(Guid id) => $@"Local\AllyShell.Buttons.{id:N}";
     internal static readonly bool Supported = IsAlly();
     private Process? _worker;
-    private EventWaitHandle? _stop, _press;
-    private RegisteredWaitHandle? _listener;
+    private readonly System.Windows.Threading.Dispatcher _dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+    private CancellationTokenSource? _listening;
+    private EventWaitHandle? _stop, _redirected;
+    private long _right = -1000, _left = -1000;
 
     private static bool IsAlly()
     {
@@ -34,133 +37,184 @@ internal sealed class ArmouryButtons(Action home, Action<string> log) : IDisposa
     {
         if (!Supported) return;
         if (!enabled) { Dispose(); return; }
-        if (_worker is { HasExited: false }) return;
-        Dispose();
+        if (_listening != null) return;
+        _listening = new CancellationTokenSource();
+        _ = ListenAsync(_listening.Token);
+    }
+
+    // Keep HOME in the shell. Failure to take over the OEM shortcuts must
+    // never tear down the independent WMI subscription.
+    private async Task ListenAsync(CancellationToken token)
+    {
+        var delay = 2;
+        while (!token.IsCancellationRequested)
+        {
+            try
+            {
+                using var watcher = new ManagementEventWatcher(new ManagementScope(@"root\wmi"),
+                    new EventQuery("SELECT * FROM AsusAtkWmiEvent"));
+                var stopped = new TaskCompletionSource<ManagementStatus>(TaskCreationOptions.RunContinuationsAsynchronously);
+                watcher.Stopped += (_, e) => stopped.TrySetResult(e.Status);
+                watcher.EventArrived += (_, e) =>
+                {
+                    if (token.IsCancellationRequested || stopped.Task.IsCompleted) return;
+                    try
+                    {
+                        var id = Convert.ToInt32(e.NewEvent["EventID"]);
+                        if (id is 56 or 147 or 166)
+                            _dispatcher.InvokeAsync(() =>
+                            {
+                                if (!token.IsCancellationRequested && !stopped.Task.IsCompleted) OnButton(id);
+                            });
+                    }
+                    catch (Exception ex) { log($"ASUS event: {ex.Message}"); }
+                };
+                await Task.Run(watcher.Start, token);
+                try
+                {
+                    if (token.IsCancellationRequested) return;
+                    if (!stopped.Task.IsCompleted) StartWorker();
+                    var status = await stopped.Task.WaitAsync(token);
+                    log($"ASUS WMI subscription stopped ({status}). Retrying.");
+                }
+                finally { watcher.Stop(); }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+            catch (Exception ex) { log($"ASUS WMI: {ex.GetType().Name} 0x{ex.HResult:X8} {ex.Message}"); }
+            if (token.IsCancellationRequested) return;
+            StopWorker();
+            try { await Task.Delay(TimeSpan.FromSeconds(delay), token); }
+            catch (OperationCanceledException) { return; }
+            delay = Math.Min(delay * 2, 60);
+        }
+    }
+
+    private void OnButton(int id)
+    {
+        var now = Environment.TickCount64;
+        if (id == 166)
+        {
+            if (now - _left < 600 || _redirected?.WaitOne(0) != true) return;
+            _left = now;
+            _ = ToggleCommandCenterAsync(_redirected);
+            return;
+        }
+        if (now - _right < 600) return;
+        _right = now;
+        home();
+    }
+
+    private async Task ToggleCommandCenterAsync(EventWaitHandle redirected)
+    {
+        try
+        {
+            // ShellExecute offers the Store when the Game Bar protocol is missing.
+            var uri = new Uri("ms-gamebar://toggleForeground");
+            var support = await Launcher.QueryUriSupportAsync(uri, LaunchQuerySupportType.Uri);
+            if (support != LaunchQuerySupportStatus.Available ||
+                _redirected != redirected || !redirected.WaitOne(0)) return;
+            using var commandCenter = Process.Start(new ProcessStartInfo(uri.OriginalString) { UseShellExecute = true });
+        }
+        catch (Exception ex) { log($"ASUS Command Center: {ex.Message}"); }
+    }
+
+    private void StartWorker()
+    {
         try
         {
             var id = Guid.NewGuid();
             _stop = new(false, EventResetMode.ManualReset, Channel(id) + ".Stop");
-            _press = new(false, EventResetMode.AutoReset, Channel(id) + ".Home");
-            var signal = _press;
-            _listener = ThreadPool.RegisterWaitForSingleObject(signal, (_, _) =>
-            {
-                if (signal == _press) home();
-            }, null, Timeout.Infinite, false);
+            _redirected = new(false, EventResetMode.ManualReset, Channel(id) + ".Redirected");
             _worker = Process.Start(new ProcessStartInfo(Environment.ProcessPath!)
             {
                 UseShellExecute = false, CreateNoWindow = true,
                 ArgumentList = { WorkerArg, Environment.ProcessId.ToString(), id.ToString("N") }
             }) ?? throw new IOException("Button handler did not start.");
-            _worker.Exited += (sender, _) =>
+            _worker.Exited += (sender, _) => _dispatcher.InvokeAsync(() =>
             {
-                if (sender == _worker) log("ASUS button handler stopped. Check ASUS System Control Interface.");
-            };
+                if (_worker == null || sender != _worker) return;
+                log($"ASUS shortcut helper exited ({_worker.ExitCode}). HOME listener still active.");
+                StopWorker();
+            });
             _worker.EnableRaisingEvents = true;
         }
-        catch (Exception ex) { Dispose(); log($"ASUS buttons: {ex.Message}"); }
+        catch (Exception ex) { StopWorker(); log($"ASUS shortcut helper: {ex.Message}"); }
     }
 
     public void Dispose()
     {
+        _listening?.Cancel();
+        _listening?.Dispose();
+        _listening = null;
+        StopWorker();
+    }
+
+    private void StopWorker()
+    {
         var worker = _worker;
         _worker = null;
-        _listener?.Unregister(null);
-        _listener = null;
         _stop?.Set();
-        _press?.Dispose();
-        _press = null;
+        _redirected?.Dispose();
+        _redirected = null;
         _stop?.Dispose();
         _stop = null;
         if (worker == null) return;
         using (worker) worker.WaitForExit(2500);
     }
 
-    // The worker owns both the subscription and restoration. It also observes
-    // the original process handle so a shell crash does not strand ASUS keys.
-    internal static void Run(string[] args)
+    // Restoration stays out of process so a shell crash does not strand ASUS keys.
+    internal static int Run(string[] args)
     {
         if (!Supported || args is not [WorkerArg, var pidText, var key] ||
-            !int.TryParse(pidText, out var pid) || !Guid.TryParseExact(key, "N", out var id)) return;
+            !int.TryParse(pidText, out var pid) || !Guid.TryParseExact(key, "N", out var id)) return 1;
         try
         {
             using var parent = Process.GetProcessById(pid);
             using var self = Process.GetCurrentProcess();
             if (parent.SessionId != self.SessionId || parent.Id == self.Id ||
-                !string.Equals(parent.MainModule?.FileName, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase)) return;
+                !string.Equals(parent.MainModule?.FileName, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase)) return 2;
             using var stop = EventWaitHandle.OpenExisting(Channel(id) + ".Stop");
-            using var press = EventWaitHandle.OpenExisting(Channel(id) + ".Home");
+            using var redirected = EventWaitHandle.OpenExisting(Channel(id) + ".Redirected");
             using var owner = new Mutex(false, @"Local\AllyShell.ArmouryButtons");
-            try { if (!owner.WaitOne(3000)) return; }
+            try
+            {
+                while (!owner.WaitOne(500))
+                    if (stop.WaitOne(0) || parent.HasExited) return 0;
+            }
             catch (AbandonedMutexException) { }
-            try { Listen(parent, stop, press); }
+            try { return ManageDispatcher(parent, stop, redirected); }
             finally { owner.ReleaseMutex(); }
         }
-        catch (Exception ex) { Trace.WriteLine(ex); Environment.ExitCode = 1; }
+        catch (Exception ex) { return ex.HResult; }
     }
 
-    private static void Listen(Process parent, EventWaitHandle stop, EventWaitHandle press)
+    private static int ManageDispatcher(Process parent, EventWaitHandle stop, EventWaitHandle redirected)
     {
         var session = parent.SessionId;
-        using var watcher = new ManagementEventWatcher(new ManagementScope(@"\\.\root\wmi"),
-            new WqlEventQuery("SELECT * FROM AsusAtkWmiEvent"));
-        var gate = new object();
-        long right = -1000, left = -1000;
-        bool active = false;
         string? restore = null;
-        watcher.EventArrived += (_, e) =>
-        {
-            lock (gate)
-            {
-                if (!active) return;
-                try
-                {
-                    var now = Environment.TickCount64;
-                    switch (Convert.ToInt32(e.NewEvent["EventID"]))
-                    {
-                        case 56 or 147 when now - right >= 600:
-                            right = now;
-                            press.Set();
-                            break;
-                        case 166 when restore != null && now - left >= 600:
-                            left = now;
-                            using (Process.Start(new ProcessStartInfo("ms-gamebar://toggleForeground") { UseShellExecute = true })) { }
-                            break;
-                    }
-                }
-                catch (Exception ex) { Trace.WriteLine(ex); }
-            }
-        };
-        watcher.Stopped += (_, _) =>
-        {
-            try { stop.Set(); }
-            catch (ObjectDisposedException) { }
-        };
-        watcher.Start();
         try
         {
             while (!stop.WaitOne(0) && !parent.HasExited)
             {
                 // Only the current session's OEM user task can conflict. Leave
                 // ASUS services, drivers, startup configuration and other sessions alone.
-                lock (gate)
+                using var task = FindDispatcher(session);
+                if (task != null)
                 {
-                    using var task = FindDispatcher(session);
-                    if (task != null)
-                    {
-                        var path = task.MainModule?.FileName ?? throw new IOException();
-                        if (!IsFactoryPath(path)) return;
-                        task.Kill(entireProcessTree: false);
-                        restore = path;
-                        if (!task.WaitForExit(1000)) return;
-                    }
-                    active = true;
+                    var path = task.MainModule?.FileName ?? throw new IOException();
+                    if (!IsFactoryPath(path)) return 3;
+                    task.Kill(entireProcessTree: false);
+                    restore = path;
+                    if (!task.WaitForExit(1000)) return 4;
+                    redirected.Set();
                 }
                 if (stop.WaitOne(2000)) break;
             }
+            return 0;
         }
         finally
         {
-            lock (gate) active = false;
+            redirected.Reset();
             if (restore != null)
             {
                 using var current = FindDispatcher(session);
