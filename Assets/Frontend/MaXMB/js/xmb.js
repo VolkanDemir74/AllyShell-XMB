@@ -239,15 +239,11 @@ export class Xmb {
       case "home": {
         const ordered = [...(games || [])].sort((a,b)=>(Date.parse(b.lastPlayedAt||0)||0)-(Date.parse(a.lastPlayedAt||0)||0)||cmpNatural(String(a.title),String(b.title)));
         const entries = ordered.map((g) => this._gameEntry(g));
-        const [featured, deals, news] = this.homeFeed.items(ordered);
-        const items = [featured];
+        const items = [this.homeFeed.featured(ordered)];
         const continued = ordered.find((g)=>g.lastPlayedAt);
         if (continued) { const e=this._gameEntry(continued); items.push({ ...e, title: `Continue: ${e.title}` }); }
-        items.push(deals, news);
         const favorites = (games || []).filter((g) => g.isFavorite).map((g) => this._gameEntry(g));
         if (favorites.length) items.push({ kind:"drill", title:"Favorites", sub:`${favorites.length} Titles`, icon:{sys:"icon_game.png"}, children:favorites });
-        const recent=ordered.filter((g)=>g.lastPlayedAt).map((g)=>this._gameEntry(g));
-        if (recent.length) items.push({ kind:"drill", title:"Recently Played", sub:"", icon:{sys:"icon_history.png"}, children:recent.slice(0,10) });
         if (entries.length) items.push({ kind: "drill", title: "All Games", sub: `${entries.length} Titles`, icon: { sys: "icon_game.png" }, children: entries });
         return { id: "home", label: "Home", icon: "tex_user.png", items };
       }
@@ -943,6 +939,7 @@ export class Xmb {
     d.classList.toggle("dp-gallery", it.act === "photogallery" || /gallery/i.test(it.title || ""));
     d.classList.toggle("dp-home", it.panel === "home");
     d.classList.toggle("dp-plain", !!it.panelPlain);
+    d.classList.toggle("dp-featured", it.panel === "featured");
     if (d._html !== html) { d.innerHTML = html; d._html = html; }
     if (!d.classList.contains("d-panel")) {
       d.classList.add("d-panel");
@@ -1280,9 +1277,9 @@ export class Xmb {
 
   // ------------------------------------------------------------- PSN flow
   _runAction(act, it) {
-    if (act === "home_feature" || act === "home_link") {
+    if (act === "home_feature") {
       this.audio.play("enter", 0.6);
-      return act === "home_feature" ? this.homeFeed.open() : this._openWebApp(it.url);
+      return this.homeFeed.open();
     }
     if (act && act.startsWith("bgpl_new::")) return this._bgPlaylistNew(act.slice(10));
     if (act && act.startsWith("bgpl_edit::")) { const [w, i] = act.slice(11).split("::"); return this._bgPlaylistEdit(w, parseInt(i, 10)); }

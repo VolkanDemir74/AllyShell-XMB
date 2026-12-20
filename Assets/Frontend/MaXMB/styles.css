@@ -647,18 +647,27 @@ body:has(#sidemenu.show) .item-shortcut.sel .d-sub { max-width: 23.5vw; }
 /* PlayStation®Home: the same rectangle as What's New / the Store, shorter
    (its title and two lines, the text right under the title) */
 .item-detail.dp-home .dp-body { margin-top: 1.6vh; }
-.home-story { display: flex; align-items: center; gap: 1.4vw; margin-top: 2vh;
-  text-shadow: 0 .15vh .4vh #0008; animation: home-story-in .45s ease-out; }
-.home-copy { flex: 1; min-width: 0; }
-.home-source, .home-price { font-size: var(--dp-body, 2.25vh); line-height: 3.15vh; }
-.home-source { opacity: .85; }
-.home-headline { font-size: var(--title-size, 2.94vh); font-weight: 600; line-height: 1.2;
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
-  overflow-wrap: anywhere; margin: .65vh 0; }
-.home-story-art { width: 23vw; aspect-ratio: 460 / 215; background: center / cover no-repeat;
-  filter: drop-shadow(0 .25vh .45vh #0005); }
-.home-pages { font-size: 1.35vh; letter-spacing: .22vw; opacity: .85; margin-top: 1.4vh; }
-@keyframes home-story-in { from { opacity: 0; } to { opacity: 1; } }
+.item-detail.d-panel.dp-featured { width: 68vw; padding-right: 0; }
+.dp-featured { --card-width: min(46vw, 82vh); --card-gap: 1.35vw; }
+.home-window { margin-top: 1.7vh; overflow: hidden;
+  mask-image: linear-gradient(to right, black 78%, transparent); }
+.home-track { display: flex; gap: var(--card-gap); }
+.home-track.sliding { transform: translateX(calc(-1 * (var(--card-width) + var(--card-gap))));
+  animation: home-slide .65s cubic-bezier(.22,.72,.22,1); }
+@keyframes home-slide { from { transform: translateX(0); } }
+@media (prefers-reduced-motion: reduce) { .home-track.sliding { animation: none; } }
+.home-card { flex: 0 0 var(--card-width); aspect-ratio: 460 / 215; display: flex;
+  align-items: flex-end; background: #242424 center / cover no-repeat; border-radius: .65vh; overflow: hidden; }
+.home-card:last-child:not(:only-child) { opacity: .66; }
+.home-caption { width: 100%; padding: 7vh 1.4vw 1.8vh; box-sizing: border-box;
+  background: linear-gradient(transparent, #000b 60%, #000e); color: white; text-shadow: 0 .12vh .4vh #000; }
+.home-source { font-size: var(--dp-body, 2.25vh); line-height: 3vh; }
+.home-source strong { margin-left: .8vw; }
+.home-headline { font-size: 3.3vh; font-weight: 600; line-height: 1.15; margin-top: .45vh;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.home-pages { width: var(--card-width); display: flex; justify-content: center; gap: .95vh; margin-top: 1.65vh; }
+.home-pages i { width: .85vh; height: .85vh; border-radius: 50%; background: #fff7; box-shadow: 0 .1vh .35vh #0006; }
+.home-pages i.active { background: white; transform: scale(1.25); }
 /* PS Home (Original Version): its background picture has the console's own
    rectangle in it (lines at y 416 and 619 @1080): ours sits exactly on it */
 .item-detail.d-panel.dp-home:not(.dp-plain) { height: 18.98vh; margin-top: -0.1vh; }

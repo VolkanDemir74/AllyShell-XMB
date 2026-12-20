@@ -3,7 +3,6 @@ import { call } from "./api.js";
 const store = "https://store.steampowered.com";
 const minutes = 60_000;
 const validId = id => /^[1-9]\d{0,9}$/.test(String(id));
-const icons = { deals: "store.png", news: "tex_info.png", releases: "icon_game.png" };
 const labels = { deals: "Steam Deals", news: "Game News", releases: "New Releases" };
 
 function catalog(items, type) {
@@ -30,22 +29,10 @@ export class HomeFeed {
     this.index = 0;
   }
 
-  items(ordered) {
+  featured(ordered) {
     this.games = ordered.filter(g => validId(g.steamAppId) && g.id?.startsWith("steam-")).slice(0, 3);
-    return [
-      { kind: "action", act: "home_feature", title: "What's New", icon: { sys: "whatsnew.png" },
-        panel: "featured", sub: "Steam" },
-      ...["deals", "news"].map(type => ({ kind: "drill", title: labels[type], icon: { sys: icons[type] },
-        feedType: type, childrenFn: () => { this.refresh(); return this.list(type); } }))
-    ];
-  }
-
-  list(type) {
-    const rows = this.available().filter(r => r.type === type);
-    if (!rows.length) return [{ kind: "action", act: "home_link", title: labels[type],
-      fallbackFor: type, sub: "Open in Steam", icon: { sys: icons[type] }, url: store + (type === "news" ? "/news/" : "/specials/") }];
-    return rows.map(r => ({ kind: "action", act: "home_link", title: r.title, sub: r.detail,
-      icon: { sys: icons[type] }, url: link(r) }));
+    return { kind: "action", act: "home_feature", title: "What's New", icon: { sys: "whatsnew.png" },
+      panel: "featured", panelPlain: true, sub: "Steam" };
   }
 
   available() {
@@ -97,12 +84,6 @@ export class HomeFeed {
     const level = this.xmb._level();
     const item = level?.items[level.sel];
     if (item?.panel === "featured") this.xmb._refreshDetail();
-    if (item?.fallbackFor && this.available().some(r => r.type === item.fallbackFor)) {
-      level.items = this.list(item.fallbackFor);
-      level.sel = 0;
-      this.xmb._render();
-      this.xmb._onSelect();
-    }
   }
 
   stop() {
@@ -130,15 +111,24 @@ export class HomeFeed {
       return '<div class="dp-title">What’s New</div><div class="dp-body">Steam News</div>';
     }
     const index = this.index % slides.length;
-    const row = this.current = slides[index];
-    const art = "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/" + row.id + "/header.jpg";
+    this.current = slides[index];
+    const card = (offset) => {
+      const row = slides[(index + offset + slides.length) % slides.length];
+      const art = "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/" + row.id + "/header.jpg";
+      return `<div class="home-card" style="background-image:url('${art}')">
+        <div class="home-caption">
+          <div class="home-source">${esc(labels[row.type])} <strong>${esc(row.detail)}</strong></div>
+          <div class="home-headline">${esc(row.title)}</div>
+        </div></div>`;
+    };
+    const multiple = slides.length > 1;
+    const moving = multiple && this.index > 0;
+    const dots = multiple ? `<div class="home-pages">${slides.map((_, i) =>
+      `<i class="${i === index ? "active" : ""}"></i>`).join("")}</div>` : "";
     return `<div class="dp-title">What's New</div>
-      <div class="home-story"><div class="home-copy">
-        <div class="home-source">${esc(labels[row.type])}</div>
-        <div class="home-headline">${esc(row.title)}</div>
-        <div class="home-price">${esc(row.detail)}</div>
-      </div><div class="home-story-art" style="background-image:url('${art}')"></div></div>
-      <div class="home-pages">${slides.map((_, i) => i === index ? "●" : "○").join("  ")}</div>`;
+      <div class="home-window"><div class="home-track${moving ? " sliding" : ""}">
+        ${moving ? card(-1) : ""}${card(0)}${multiple ? card(1) : ""}
+      </div></div>${dots}`;
   }
 
   open() { return this.xmb._openWebApp(link(this.current)); }
