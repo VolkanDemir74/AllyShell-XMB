@@ -95,6 +95,7 @@ export const AppMethods = {
     const rows = [{ id: "open", label: "Aç" }];
     if (it.builtinApp === "youtube") rows.push({ id: "browser", label: "Tarayıcıda Aç" });
     if (it.builtinApp === "lantern") rows.push({ id: "ip", label: "IP Ayarı" });
+    if (it.customItem) rows.push({ id: "edit", label: "Kısayolu Düzenle" });
     rows.push({ id: "artwork", label: "Artwork Management" });
     rows.push({ id: "move", label: "Kategori Değiştir" });
     if (it.builtinApp === "lantern") rows.push({ id: "about", label: "LANtern Hakkında" });
@@ -102,6 +103,7 @@ export const AppMethods = {
     this.overlay = this.sideMenu;
     this.sideMenu.open(rows, { title: it.title }, ({ id }) => {
       close();
+      if (id === "edit") return this._editShortcut(it.customItem.id);
       if (id === "artwork") return this._artworkManagement({ folder: it.appArtId });
       if (id === "move") return this._pickAppCategory(it);
       if (id === "ip") return this._lanternAddress();

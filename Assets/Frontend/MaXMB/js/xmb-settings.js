@@ -297,10 +297,22 @@ export const SettingsMethods = {
     await this._buildColumns({ reuseGames: false }); this._render(); this._onSelect();
   },
 
-  async _menuItemEditor(existing = null) {
+  async _editShortcut(id) {
+    const level = this._level(), selected = level.items[level.sel];
+    try {
+      const items = await call("menu_items_list");
+      if (level !== this._level() || selected !== level.items[level.sel] || this.overlay) return;
+      const entry = items.find(item => item.id === id);
+      if (!entry) return this._shotFeedback("Kısayol bulunamadı.", "error");
+      await this._menuItemEditor(entry, true);
+    } catch (e) { this._shotFeedback(String(e), "error"); }
+  },
+
+  async _menuItemEditor(existing = null, fromOptions = false) {
     this._menuDraft = existing ? { ...existing } : { id:"", name:"", description:"", itemType:"Exe", source:"Manual", category:"game", kind:"Exe", target:"", arguments:"", workingDirectory:"", browser:"Default", fullscreen:true, launchBehavior:"HideAndReturn", returnBehavior:"Return", platform:"PC", artworkSearchName:"", isFavorite:false, isHidden:false };
     if (!this._menuDraft.itemType) this._menuDraft.itemType = this._menuDraft.kind || "Exe";
-    this._drill({kind:"drill",title:existing?"Edit Menu Item":"Add Menu Item",icon:{sys:"icon_setting_item.png"},childrenFn:this._menuEditorItems});
+    this._drill({kind:"drill",title:fromOptions?"Kısayolu Düzenle":existing?"Edit Menu Item":"Add Menu Item",icon:{sys:"icon_setting_item.png"},childrenFn:this._menuEditorItems});
+    this._level().shortcutEditor = fromOptions;
   },
 
   _menuEditorItems() {
@@ -325,9 +337,43 @@ export const SettingsMethods = {
   _menuEditorRefresh(){const head=this._level()?.head?.label,fn=head==='Launch Settings'?this._menuLaunchEditorItems:head==='Artwork Settings'?this._menuArtworkEditorItems:this._menuEditorItems;this._rebuildLevel(fn);},
   _menuEditArtwork(kind){const d=this._menuDraft;if(!d?.id)return this._shotFeedback("Save the item before assigning artwork.");return this._gameMediaMenu(kind,d.id);},
   _menuEditText(key){const d=this._menuDraft,label={name:"Name",description:"Description",arguments:"Arguments",workingDirectory:"Working Directory",target:"Target"}[key]||key;this.overlay=this.textForm;this.textForm.open({title:label,fields:[{key:"v",label,value:d[key]||""}],submit:"Confirm"},out=>{this.textForm.close();this.overlay=null;d[key]=String(out.v||"").trim();this._menuEditorRefresh();},()=>{this.textForm.close();this.overlay=null;});},
-  _menuEditChoice(key){const d=this._menuDraft, types=[['Exe','Windows Application'],['Lnk','Windows Shortcut'],['SteamGame','Steam Game'],['NonSteamGame','Non-Steam Game'],['WebUrl','Web URL'],['ChromeApp','Browser App'],['Uri','URI'],['LocalFile','Local File'],['LocalFolder','Local Folder']], cats=['home','photo','music','video','tvvideo','game','network'].map(id=>[id,this._menuCategoryName(id)]), sources=['Manual','Steam','Epic Games','GOG','Xbox','Emulator','Other'].map(x=>[x,x]), map={itemType:types,category:cats,source:sources,browser:[['Default','Default'],['Edge','Microsoft Edge'],['Chrome','Google Chrome']],fullscreen:[[true,'On'],[false,'Off']],launchBehavior:[['HideAndReturn','Hide and Return'],['KeepVisible','Keep Visible']],returnBehavior:[['Return','Return to AllyShell'],['StayHidden','Stay Hidden']]}, rows=map[key]||[];this.overlay=this.sideMenu;this.sideMenu.open(rows.map(([id,label])=>({id,label})),{title:key},v=>{this.sideMenu.close();this.overlay=null;if(!v)return;d[key]=v.id;if(key==='itemType'){d.kind=v.id==='Lnk'?'Lnk':v.id==='WebUrl'?'WebUrl':v.id==='ChromeApp'?'ChromeApp':['Uri','SteamGame'].includes(v.id)?'Uri':'Exe';if(v.id==='SteamGame')d.source='Steam';}this._menuEditorRefresh();},()=>{this.sideMenu.close();this.overlay=null;});},
+  _menuEditChoice(key){const d=this._menuDraft, types=[['Exe','Windows Application'],['Lnk','Windows Shortcut'],['SteamGame','Steam Game'],['NonSteamGame','Non-Steam Game'],['WebUrl','Web URL'],['ChromeApp','Browser App'],['Uri','URI'],['LocalFile','Local File'],['LocalFolder','Local Folder']], cats=['home','photo','music','video','tvvideo','game','network'].map(id=>[id,this._menuCategoryName(id)]), sources=['Manual','Steam','Epic Games','GOG','Xbox','Emulator','Other'].map(x=>[x,x]), map={itemType:types,category:cats,source:sources,browser:[['Default','Default'],['Edge','Microsoft Edge'],['Chrome','Google Chrome']],fullscreen:[[true,'On'],[false,'Off']],launchBehavior:[['HideAndReturn','Hide and Return'],['KeepOpen','Keep Visible']],returnBehavior:[['Return','Return to AllyShell'],['StayHidden','Stay Hidden']]}, rows=map[key]||[];this.overlay=this.sideMenu;this.sideMenu.open(rows.map(([id,label])=>({id,label})),{title:key},v=>{this.sideMenu.close();this.overlay=null;if(!v)return;d[key]=v.id;if(key==='itemType'){d.kind=v.id==='Lnk'?'Lnk':v.id==='WebUrl'?'WebUrl':v.id==='ChromeApp'?'ChromeApp':['Uri','SteamGame'].includes(v.id)?'Uri':'Exe';if(v.id==='SteamGame')d.source='Steam';}this._menuEditorRefresh();},()=>{this.sideMenu.close();this.overlay=null;});},
   async _menuEditTarget(){const d=this._menuDraft;try{let p="";if(d.itemType==='LocalFolder')p=await call('pick_folder',{title:'Choose Folder'});else if(['Exe','Lnk','NonSteamGame','LocalFile'].includes(d.itemType))p=await call('pick_file',{title:'Choose Target'});else return this._menuEditText('target');if(p){d.target=p;if(!d.name)d.name=p.split(/[\\/]/).pop().replace(/\.[^.]+$/,'');if(!d.workingDirectory&&/[\\/]/.test(p))d.workingDirectory=p.replace(/[\\/][^\\/]+$/,'');this._menuEditorRefresh();}}catch(e){this._shotFeedback(String(e),'error');}},
-  async _menuEditorSave(){const d=this._menuDraft;try{await call('menu_item_save',{item:d});this._menuDraft=null;this.audio.play('enter',.5);while(this.levels.length>1)this.levels.pop();await this._menuItemsReload();}catch(e){this.audio.play('error',.5);this._shotFeedback(String(e),'error');}},
+  async _menuEditorSave() {
+    const draft = this._menuDraft, editor = this._level();
+    if (!draft || editor.saving) return;
+    editor.saving = true;
+    try {
+      await call("menu_item_save", { item: draft, requireExisting: !!editor.shortcutEditor });
+      this.audio.play("enter", .5);
+      if (!editor.shortcutEditor) {
+        this._menuDraft = null;
+        this.levels.length = 1;
+        return await this._menuItemsReload();
+      }
+      await this._buildColumns();
+      if (this._level() !== editor) return;
+      this._menuDraft = null;
+      const category = draft.category.toLowerCase();
+      const dest = this.columns.findIndex(c => c.id === ({ games: "game", applications: "network" }[category] || category));
+      if (dest >= 0) this.selCat = dest;
+      const col = this.columns[this.selCat], items = col.items;
+      const match = row => row.game?.libraryId === draft.id || row.customItem?.id === draft.id;
+      const index = items.findIndex(row => match(row) || row.children?.some(match));
+      const sel = Math.max(0, index);
+      (this._colSel ||= {})[col.id] = sel;
+      this.levels = [{ items, sel }];
+      const group = items[index], child = group?.children?.findIndex(match);
+      if (child >= 0) this.levels.push({ items: group.children, sel: child, inFolder: true,
+        head: { icon: group.icon, label: group.title } });
+      this._render();
+      this._onSelect();
+      this._shotFeedback(index >= 0 ? "Kısayol kaydedildi." : "Kaydedildi. Kısayol bu listede görünmüyor.");
+    } catch (e) {
+      this.audio.play("error", .5);
+      this._shotFeedback(String(e), "error");
+    } finally { editor.saving = false; }
+  },
 
   async _openMissingGames(item) {
     const level = this._level();

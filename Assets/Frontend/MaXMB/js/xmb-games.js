@@ -855,7 +855,9 @@ Are you sure you want to continue?`,
     const done = () => { this.overlay = null; if (el) el.classList.remove("gm-open", "gm-band"); };
     this.gameMenu.open({ withBg, fmt: game.console || "PS3", lower: [
       { id:"start", label:"Start" }, { id:"info", label:"Information" },
-      ...(IN_ALLYSHELL && isManualGame(game) ? [{ id:"move", label:"Kategori Değiştir" }] : []),
+      ...(IN_ALLYSHELL && isManualGame(game) ? [
+        { id:"edit", label:"Kısayolu Düzenle" }, { id:"move", label:"Kategori Değiştir" },
+      ] : []),
       ...(IN_ALLYSHELL && isManualGame(game) && !game.preview ? [{ id:"iconpreview", label:"Icon Preview" }] : []),
       { id:"artwork", label:"Artwork Management" }, { id:"musicmgmt", label:"Music Management" }, { id:"resetart", label:"Reset Artwork" },
       { id:"favorite", label:"Add to Favorites" }, { id:"pin", label:"Pin to Home" }, { id:"search", label:"Internet Search" },
@@ -872,6 +874,7 @@ Are you sure you want to continue?`,
         this.mediaMode.game = val; if (this.user) { this.user.mediaMode = this.mediaMode; this._persistUser(); }
         this.gameMenu.close(); done(); Promise.resolve(this._rebuildAndStay()).then(() => this._updateMediaSort(true)); return;
       }
+      if (id === "edit") { this.gameMenu.close(); done(); return this._editShortcut(game.libraryId); }
       if (id === "move") { this.gameMenu.close(); done(); this._pickAppCategory(it); return; }
       if (id === "start") { this.gameMenu.close(); done(); this.audio.play("enter", 0.6); this._launch(game); return; }
       if (id === "info") { this.audio.play("enter", 0.5); this.gameMenu.close(); done(); this._gameInfoPanel(game); return; }

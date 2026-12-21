@@ -697,7 +697,25 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         if (string.IsNullOrWhiteSpace(item.Id)) item.Id = Guid.NewGuid().ToString("N");
         var entries = await _library.LoadAsync();
         var index = entries.FindIndex(x => x.Id == item.Id);
-        if (index >= 0)
+        if (args["requireExisting"]?.GetValue<bool>() == true)
+        {
+            if (index < 0) throw new InvalidOperationException("Kısayol artık kitaplıkta yok.");
+            // The options editor only owns these fields. Keep the latest artwork, pins and process bindings.
+            var saved = entries[index];
+            saved.Name = item.Name;
+            saved.Description = item.Description;
+            saved.Kind = item.Kind;
+            saved.Category = item.Category;
+            saved.Source = item.Source;
+            saved.Target = item.Target;
+            saved.Arguments = item.Arguments;
+            saved.WorkingDirectory = item.WorkingDirectory;
+            saved.Browser = item.Browser;
+            saved.Fullscreen = item.Fullscreen;
+            saved.LaunchBehavior = item.LaunchBehavior;
+            saved.ReturnBehavior = item.ReturnBehavior;
+        }
+        else if (index >= 0)
         {
             // The menu draft contains only playback URLs, not the saved media assignment.
             var old = entries[index];
