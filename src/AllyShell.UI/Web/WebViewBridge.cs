@@ -323,6 +323,9 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
                 return await TestSteamGridDbAsync();
             case "rawg_test":
                 return await TestRawgAsync();
+            case "open_game_import":
+                ((MainWindow)window).ShowGameImport();
+                return null;
             case "system_action":
                 RunSystemAction(args["action"]?.GetValue<string>() ?? "");
                 return null;
@@ -595,7 +598,8 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         // A Steam record stores preferences across uninstalls. Only discovery
         // can put its game back in the launch list.
         var manual = entries.Where(x => !x.IsHidden && IsGameCategory(x.Category) &&
-                !steamIds.Contains(x.Id) && SteamGameDiscovery.LinkedAppId(x) is null && !x.IsGameExecutableMissing())
+                !steamIds.Contains(x.Id) && (SteamGameDiscovery.LinkedAppId(x) is not { } linkedId ||
+                    (x.Source == "InternetShortcut" && !steamIds.Contains(linkedId))) && !x.IsGameExecutableMissing())
             .Select(entry => { playtime.TryGetValue(entry.Id, out var played); return (object)new
             {
                 id = "manual-" + entry.Id, libraryId = entry.Id, folder = entry.Id, title = entry.Name,

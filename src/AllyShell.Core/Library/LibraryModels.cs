@@ -55,7 +55,8 @@ public sealed class LibraryEntry
     {
         if (!string.IsNullOrWhiteSpace(ProcessName)) return false;
         var target = Target?.Trim().Trim('"') ?? "";
-        return Kind == ShortcutKind.Lnk || target.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) ||
+        return Kind == ShortcutKind.Lnk || (Kind == ShortcutKind.Uri && Source == "InternetShortcut") ||
+            target.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) ||
             target.StartsWith("netflix:", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(Path.GetFileName(target), "Netflix.exe", StringComparison.OrdinalIgnoreCase) ||
             target.StartsWith("shell:AppsFolder", StringComparison.OrdinalIgnoreCase) ||

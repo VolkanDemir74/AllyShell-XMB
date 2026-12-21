@@ -333,7 +333,7 @@ body:has(.shortcut-import, .xmb-confirm) #infobox {
 :root[data-bright-bg][data-istyle="glasslive"] .cat .sysicon:not(.coloricon), :root[data-bright-bg][data-istyle="glasslive"] .item .sysicon:not(.coloricon) { opacity: 1; }
 .cat-label { position: absolute; left: 50%; top: 50%; transform: translateX(-50%); margin-top: var(--cat-label-dy, 5.66vh);
   font-size: 2.04vh; line-height: 1.95vh; text-align: center; white-space: pre; opacity: 0; transition: opacity .2s ease; pointer-events: none; }
-.cat.sel .cat-label { opacity: 1; }
+.cat.sel .cat-label { opacity: 1; pointer-events: inherit; }
 .cat-row.drilled .cat-label { opacity: 0; }
 
 /* drilled-in subsection head (icon on the left, like Reference_2) */
@@ -414,6 +414,22 @@ body.gm-sub .item-setval, .item.gm-open .item-setval, .item.gm-band .item-setval
   transform: translateY(calc(var(--title-lh, 3.6vh) * -0.5 + 0.33vh));
   width: max-content; pointer-events: none; transition: opacity .35s ease, translate .2s ease; }
 .il-body { max-width: 49.5vw; }
+/* Extend the title's hit area to the icon without affecting row layout.
+   Inherit disabled pointer handling from anchors and outgoing rows. */
+.item-col:not(.grid, .panel-on) > .item > .item-label,
+.item-col > .item > .item-setval { pointer-events: inherit; }
+.item-col:not(.grid) > .item > .item-label::before {
+  content: ""; position: absolute; left: -6.04vw; right: -1vw;
+  top: calc(var(--title-lh, 3.6vh) * .5 - .33vh - 3.6vh); height: 7.2vh;
+  border-radius: .8vh;
+}
+.item-col.labels-idle .item:not(.sel) > .item-label,
+.item-col .item.item-game:not(.sel, .sec-game) > .item-label,
+.item-col .item:is(.gm-open, .bg-notitle, .tri-up, .tri-down) > .item-label { pointer-events: none; }
+@media (hover: hover) {
+  body:not(.hide-cursor, .menu-open) .item:hover > .item-label::before { background: rgba(255,255,255,.09); }
+  body:not(.hide-cursor, .menu-open) .cat:hover { filter: brightness(1.25); }
+}
 /* game and program titles (and PS Home's Modern icon): not chosen, on the
    same line as every other item's title (photos, documents, songs...); chosen,
    further out, beside the large icon (further still for an icon wide enough

@@ -46,10 +46,8 @@
 /* custom icon colours can carry an opacity */
 :root.icon-alpha .sysicon:not(.coloricon) { filter: opacity(var(--icon-alpha, 1)); }
 
-/* before a user logs in the pointer is gone (and parked in the middle) */
-body.cursor-locked, body.cursor-locked * { cursor: none !important; }
 /* a file / folder window open: the pointer always shows */
-body.picking.hide-cursor, body.picking.hide-cursor *, body.picking.cursor-locked, body.picking.cursor-locked * { cursor: default !important; }
+body.picking.hide-cursor, body.picking.hide-cursor * { cursor: default !important; }
 
 /* ---------- Change Keybinds (laid out like the Sign-In screen, see .uisheet) ---------- */
 .kb-inner { position: fixed; left: 50%; transform: translateX(-50%); top: 19.6vh; width: 62vw; display: flex; flex-direction: column; gap: 0.6vh; }

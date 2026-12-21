@@ -68,7 +68,6 @@ async function updateInfobox(user) {
     updateInfobox._t = setTimeout(() => document.body.classList.remove("ib-grow"), 900);
   }
   document.body.classList.toggle("no-user", !user);
-  setCursorLock(!user);
   if (user && user.psnAccountId) {
     const psn = await call("list_psn_accounts");
     const a = psn.accounts.find((x) => x.id === user.psnAccountId);
@@ -144,7 +143,7 @@ for (const ms of [0, 1500, 4000, 8000]) setTimeout(() => { if (!document.hasFocu
 document.addEventListener("visibilitychange", () => xmb.setLowPower(document.hidden ? 1 : 0));
 // art found online for newly recognized games (in the background): the Game
 // column shows it once the downloads settle
-{ let t = 0; window.__TAURI__?.event?.listen?.("games-updated", () => { clearTimeout(t); t = setTimeout(() => xmb._refreshGameColumn(), 1500); }); }
+{ let t = 0; listen("games-updated", () => { clearTimeout(t); t = setTimeout(() => xmb._refreshGameColumn(), window.__ALLY_SHELL__ ? 0 : 1500); }); }
 // Steam's pictures put in by Game Recognition (in place of files of the same
 // name): those games' pictures read again, not the ones the page still holds
 window.__TAURI__?.event?.listen?.("game-art-changed", (e) => {
@@ -218,17 +217,6 @@ function showCursor() {
   cursorTimer = setTimeout(hideCursor, CURSOR_IDLE_MS);
 }
 hideCursor(); // start hidden until the mouse moves
-// Until a user logs in, the pointer is hidden and parked in the middle of the
-// screen (held there by the backend) and the mouse does nothing.
-const cursorLocked = () => document.body.classList.contains("cursor-locked");
-function setCursorLock(on) {
-  document.body.classList.toggle("cursor-locked", !!on);
-  call("cursor_lock", { lock: !!on }).catch(() => {});
-}
-for (const t of ["mousedown", "mouseup", "click", "dblclick", "wheel", "contextmenu", "mousemove", "pointerdown", "pointerup", "pointermove"]) {
-  window.addEventListener(t, (e) => { if (cursorLocked()) { e.stopImmediatePropagation(); if (e.cancelable) e.preventDefault(); } }, { capture: true, passive: false });
-}
-setCursorLock(true);
 // (only a mouse that really moved: Chromium also sends a "mousemove" when what's under a still
 // pointer changes -- the on-screen keyboard opening under it, a menu drawn again -- which showed
 // the cursor for a moment over it. The pointer's place on the screen, not in the window, so going
@@ -247,7 +235,12 @@ Keybinds.load(settings.input?.keybinds);
 // (and the directions, so the Photo Viewer can move a picture smoothly)
 const HOLD_KEYS = ["l2", "r2", "enter", "up", "down", "left", "right"];
 const kbHeld = Object.fromEntries(HOLD_KEYS.map((k) => [k, false]));
-const holdOf = (code) => { const a = Keybinds.actionFor(code); return HOLD_KEYS.includes(a) ? a : null; };
+// Use the same menu navigation and hold state for WASD and the arrows.
+function menuAction(code) {
+  const a = Keybinds.actionFor(code);
+  return a?.startsWith("ls_") && !xmb.overlay?.rawLeftStick ? a.slice(3) : a;
+}
+const holdOf = (code) => { const a = menuAction(code); return HOLD_KEYS.includes(a) ? a : null; };
 const syncKbHeld = () => { for (const k of HOLD_KEYS) if (!_hadPad) Input.held[k] = kbHeld[k]; };
 const bootKeys = new Set();
 window.addEventListener("keyup", (e) => { bootKeys.delete(e.code); _keysDown.delete(e.code); if (e.code === kbRep.code) kbRepStop(); const k = holdOf(e.code); if (k) { kbHeld[k] = false; syncKbHeld(); } });
@@ -283,6 +276,13 @@ function bindAction(a, e) {
     a = { ls_up: "up", ls_down: "down", ls_left: "left", ls_right: "right" }[a];
   }
   if (a === "screenshot") { xmb.screenshot(); return; }
+  if (a === "minimize" || a === "addgames") {
+    if (!e?.repeat && !_kbRepNow && !Keybinds.resetHook && !e?.altKey && !e?.ctrlKey && !e?.metaKey && !e?.shiftKey) {
+      const request = a === "addgames" ? call("open_game_import") : call("system_action", { action: "minimize" });
+      request.catch(() => audio.play("error", 0.5));
+    }
+    return;
+  }
   // Hide HUD (F10): everything but the background goes away (and the menu
   // stays as it is) until it's pressed again
   if (a === "hud") { toggleHud(); return; }
@@ -362,7 +362,7 @@ window.addEventListener("keydown", (e) => {
   // Windows' own repeats of it are left out
   // (not in a text field: there the arrows move the typing point as usual)
   if (!(e.target && /^(INPUT|TEXTAREA)$/.test(e.target.tagName))) {
-    const a = Keybinds.actionFor(e.code);
+    const a = menuAction(e.code);
     if (DIR_ACTIONS.includes(a)) {
       if (rep) { e.preventDefault(); return; }
       kbRepStop(); kbRep.code = e.code; kbRep.a = a; kbRep.next = performance.now() + holdPace(a)[0];
@@ -372,12 +372,11 @@ window.addEventListener("keydown", (e) => {
   // in a text field the keys type; Enter / Esc and up / down (to move between
   // the field and the buttons) still work as usual
   if (e.target && e.target.tagName === "INPUT" && !["Enter", "Escape", "ArrowUp", "ArrowDown"].includes(e.key)) return;
-  bindAction(Keybinds.actionFor(e.code), e);
+  bindAction(menuAction(e.code), e);
 }, true);
 // extra mouse buttons (middle / back / forward) can be bound too
 window.addEventListener("mousedown", (e) => {
   if (![1, 3, 4].includes(e.button)) return;
-  if (cursorLocked()) { e.preventDefault(); return; }
   if (Keybinds.capture) { e.preventDefault(); e.stopPropagation(); Keybinds.capture("Mouse" + e.button); return; }
   bindAction(Keybinds.actionFor("Mouse" + e.button), e);
 }, true);
@@ -402,7 +401,7 @@ window.addEventListener("wheel", (e) => {
   let drag = null;
   window.addEventListener("pointerdown", (e) => {
     drag = null;
-    if (e.button !== 0 || cursorLocked() || xmb.overlay || document.body.classList.contains("menu-open")) return;
+    if (e.button !== 0 || xmb.overlay || document.body.classList.contains("menu-open")) return;
     if (!e.target.closest || !e.target.closest("#xmb")) return;
     drag = { x: e.clientX, y: e.clientY, axis: null, acc: 0, moved: false };
   }, true);

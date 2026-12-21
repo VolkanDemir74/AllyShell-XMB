@@ -12,6 +12,35 @@ public sealed class ShortcutImport(LibraryRepository library)
     private Guid _token;
     private List<LibraryEntry>? _pending;
 
+    public async Task<(int Added, int Duplicates, List<string> Copies, List<string> Skipped)> AddGameFilesAsync(IEnumerable<string> paths)
+    {
+        var items = new List<LibraryEntry>();
+        var copies = new List<string>();
+        var skipped = new List<string>();
+        HashSet<string>? installed = null;
+        var duplicates = 0;
+        foreach (var path in paths)
+        {
+            try
+            {
+                var item = GameFileShortcut.Read(path);
+                if (SteamGameDiscovery.LinkedAppId(item) is { } id)
+                {
+                    installed ??= SteamGameDiscovery.Discover().Select(game => game.AppId).ToHashSet();
+                    if (installed.Contains(id)) { duplicates++; continue; }
+                }
+                if (item.Kind == ShortcutKind.Lnk) copies.Add(Path.GetFileName(path));
+                items.Add(item);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or NotSupportedException)
+            {
+                skipped.Add(Path.GetFileName(path));
+            }
+        }
+        var added = items.Count == 0 ? 0 : await library.AppendAsync(items);
+        return (added, duplicates + items.Count - added, copies, skipped);
+    }
+
     public async Task<ShortcutPreview> PreviewAsync(string json)
     {
         _pending = null;

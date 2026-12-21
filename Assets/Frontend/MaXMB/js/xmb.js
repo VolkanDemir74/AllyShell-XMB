@@ -277,7 +277,6 @@ export class Xmb {
       case "network": return { id: "network", label: "Network", icon: "icon_network.png", items: [] };
       case "tvvideo": return { id: "tvvideo", label: "TV/Video Services", icon: "icon_tv.png", items: [] };
       case "system": return { id: "system", label: "System", icon: "icon_poweroff.png", items: [
-        { kind: "action", act: "system_desktop", title: "Return to Windows Desktop", sub: "", icon: { sys: "icon_remoteplay.png" } },
         { kind: "action", act: "system_minimize", title: "Minimize AllyShell", sub: "", icon: { sys: "icon_download.png" } },
         { kind: "action", act: "system_sleep", title: "Sleep", sub: "", icon: { sys: "icon_poweroff.png" } },
         { kind: "action", act: "system_restart", title: "Restart Windows", sub: "", icon: { sys: "icon_setting_item.png" } },
@@ -1367,6 +1366,7 @@ export class Xmb {
       case "scrape_cancel": return call("scrape_job_cancel").then(() => this._shotFeedback("Cancellation requested."));
       case "music_scrape_start": return this._musicScrapeStart();
       case "menu_item_add": return this._menuItemEditor(null);
+      case "addgames": return call("open_game_import");
       case "menu_import_json": return new ShortcutImportMenu(this).open();
       case "missing_games": return this._openMissingGames(it);
       case "missing_game_options": return this._missingGameOptions(it.missingGame);
@@ -1375,7 +1375,6 @@ export class Xmb {
       case "medit_cancel": this._menuDraft=null; return this._back();
       case "menu_items_manage": return this._menuItemsManager(false);
       case "menu_items_hidden": return this._menuItemsManager(true);
-      case "system_desktop": return call("system_action", { action: "desktop" });
       case "system_minimize": return call("system_action", { action: "minimize" });
       case "check_updates": return this.updates.check();
       case "system_sleep": return this._confirmSystemAction("Put Windows to sleep?", "sleep");

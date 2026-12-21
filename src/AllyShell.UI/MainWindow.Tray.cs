@@ -16,6 +16,35 @@ namespace AllyShell.UI;
 public partial class MainWindow
 {
     private Forms.NotifyIcon? _tray;
+    private GameImportWindow? _gameImport;
+    private bool _gamesChanged;
+
+    internal void ShowGameImport()
+    {
+        if (AllowExit) return;
+        HideShell();
+        if (_gameImport == null)
+        {
+            _gameImport = new GameImportWindow(this);
+            _gameImport.Closed += (_, _) => _gameImport = null;
+            _gameImport.Show();
+        }
+        _gameImport.WindowState = WindowState.Normal;
+        _gameImport.Activate();
+    }
+
+    internal void GameFilesAdded()
+    {
+        _gamesChanged = true;
+        if (!_inTray) RefreshImportedGames();
+    }
+
+    private void RefreshImportedGames()
+    {
+        if (!_gamesChanged || _webBridge == null) return;
+        _gamesChanged = false;
+        _ = _webBridge.EmitAsync("games-updated");
+    }
     private bool _inTray, _startMinimized;
     private bool _closeToTray = true, _guideShell = true;
     private bool _armouryHome = true;
@@ -45,6 +74,7 @@ public partial class MainWindow
         catch (Exception ex) { Debug.WriteLine(ex); }
         var menu = new Forms.ContextMenuStrip();
         menu.Items.Add("AllyShell’i aç", null, (_, _) => ShowShell());
+        menu.Items.Add("Oyunlara ekle…", null, (_, _) => ShowGameImport());
         menu.Items.Add("Tamamen çık", null, (_, _) => { AllowExit = true; Application.Current.Shutdown(); });
         _tray = new Forms.NotifyIcon
         {
@@ -96,6 +126,7 @@ public partial class MainWindow
             SetMemoryTarget(core, CoreWebView2MemoryUsageTargetLevel.Normal);
             core.Resume();
             if (_webBridge != null) _ = _webBridge.EmitAsync("tray-state", false);
+            RefreshImportedGames();
         }
         var hwnd = window.Handle;
         if (HomeNative.GetForegroundWindow() != hwnd) HomeNative.SetForegroundWindow(hwnd);

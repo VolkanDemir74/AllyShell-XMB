@@ -248,6 +248,7 @@ export const SettingsMethods = {
       { kind: "drill", title: "Manage Categories", icon: SI, childrenFn: this._categoryManagementItems },
       { kind: "action", act: "menu_items_manage", title: "Manage Menu Items", icon: SI },
       { kind: "action", act: "menu_item_add", title: "Add Menu Item", icon: SI },
+      { kind: "action", act: "addgames", title: "Oyunlara Ekle", sub: "Kısayolları sürükle veya birden fazla dosya seç", icon: SI },
       { kind: "action", act: "menu_import_json", title: "JSON ile Kısayol Ekle", sub: "Panodan tek veya birden fazla kısayol aktar", icon: SI },
       { kind: "action", act: "menu_items_hidden", title: "Hidden Items", icon: SI },
       { kind: "drill", title: "Custom Categories", icon: SI, childrenFn: this._sectionsMenuItems },

@@ -31,6 +31,8 @@ export const ACTIONS = [
   { id: "hud", label: "Hide HUD", pad: "\u2014" },
   { id: "brnexttab", label: "Browser: Next Tab", pad: "R2" },
   { id: "brfullscreen", label: "Browser: Full Screen", pad: "L3" },
+  { id: "minimize", label: "Minimize AllyShell", pad: "\u2014" },
+  { id: "addgames", label: "Oyunlara Ekle", pad: "\u2014" },
   { id: "quit", label: "Close System", pad: "\u2014" },
 ];
 
@@ -47,6 +49,8 @@ export const DEFAULT_BINDS = {
   brnexttab: ["Tab", ""],
   // the Internet Browser: full screen on / off (F11 is LibreWolf's own key for it)
   brfullscreen: ["F11", ""],
+  minimize: ["F1", ""],
+  addgames: ["F2", ""],
   // closes the app at once (a safeguard if it slows down or gets stuck)
   quit: ["F4", ""],
 };
