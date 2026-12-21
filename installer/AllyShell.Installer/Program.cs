@@ -37,8 +37,10 @@ internal static class Program
         ApplicationConfiguration.Initialize();
         using var setup = new Mutex(true, @"Local\AllyShell.Setup", out var first);
         if (!first) return 1;
+        using var icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         using var window = new Form
         {
+            Icon = icon,
             Text = "AllyShell Kurulumu", StartPosition = FormStartPosition.CenterScreen,
             ClientSize = new Size(560, 248), FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false, MinimizeBox = false, AutoScaleMode = AutoScaleMode.Dpi,
