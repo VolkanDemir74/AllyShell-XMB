@@ -265,7 +265,7 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
                     throw new InvalidDataException("Lütfen yeniden önizle.");
                 return await _shortcutImport.ConfirmAsync(token);
             case "menu_items_list":
-                return await ListMenuItemsAsync();
+                return await ListMenuItemsAsync(args["includeBuiltinArt"]?.GetValue<bool>() == true);
             case "menu_item_save":
                 return await SaveMenuItemAsync(args);
             case "menu_item_move":
@@ -658,16 +658,31 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         return new { ok = true, entry.IsHidden };
     }
 
-    private async Task<object[]> ListMenuItemsAsync()
+    // Built-in actions have no launch target. Keep their media independent of their column.
+    private static LibraryEntry? BuiltinArtEntry(string id)
+    {
+        var name = id switch
+        {
+            "builtin-youtube" => "YouTube", "builtin-lantern" => "LANtern",
+            "builtin-inet_browser" => "Internet Browser", "builtin-inet_search" => "Internet Search",
+            _ => null
+        };
+        return name == null ? null : new LibraryEntry { Id = id, Name = name, Category = "builtin-art", IsHidden = true };
+    }
+
+    private async Task<object[]> ListMenuItemsAsync(bool includeBuiltinArt)
     {
         var entries = await _library.LoadAsync();
-        return entries.OrderBy(x => x.SortOrder).ThenBy(x => x.Name).Select(x => new
+        return entries.Where(x => includeBuiltinArt || x.Category != "builtin-art")
+            .OrderBy(x => x.SortOrder).ThenBy(x => x.Name).Select(x => new
         {
             x.Id, x.Name, x.Description, x.Category, kind = x.Kind.ToString(), x.Target,
             x.Source, x.Platform, x.ReleaseDate, x.Developer, x.ArtworkSearchName,
             x.Arguments, x.WorkingDirectory, x.Browser, x.Fullscreen, x.ReturnBehavior,
             launchBehavior = x.LaunchBehavior.ToString(), x.IsFavorite, x.IsHidden, x.SortOrder,
             icon = ShortcutIcon(x), background = ArtworkUri(x.Artwork.Hero.Path), logo = ArtworkUri(x.Artwork.Logo.Path),
+            assignedIcon = ArtworkUri(x.Artwork.Icon.Path), cover = ArtworkUri(x.Artwork.Cover.Path),
+            vertical = ArtworkUri(x.Artwork.VerticalCover.Path),
             preview = ArtworkUri(x.Artwork.PreviewVideo.Path),
             music = MusicPlaybackUri(x), musicFallback = LocalMusicFallbackUri(x), x.MusicProvider, x.MusicMediaId
         }).Cast<object>().ToArray();
@@ -750,7 +765,7 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         var id = steam?.AppId ?? folder;
         var entries = await _library.LoadAsync();
         var entry = entries.FirstOrDefault(x => x.Id == id);
-        if (entry is null) { entry = new LibraryEntry { Id = id, Name = steam?.Name ?? Path.GetFileName(folder), Category = "game", Target = steam is null ? folder : $"steam://rungameid/{steam.AppId}", Kind = steam is null ? ShortcutKind.Exe : ShortcutKind.Uri }; entries.Add(entry); }
+        if (entry is null) { entry = BuiltinArtEntry(id) ?? new LibraryEntry { Id = id, Name = steam?.Name ?? Path.GetFileName(folder), Category = "game", Target = steam is null ? folder : $"steam://rungameid/{steam.AppId}", Kind = steam is null ? ShortcutKind.Exe : ShortcutKind.Uri }; entries.Add(entry); }
         var slot = kind switch { "icon" => entry.Artwork.Icon, "cover" or "grid" => entry.Artwork.Cover, "vertical" => entry.Artwork.VerticalCover, "background" or "hero" => entry.Artwork.Hero, "logo" => entry.Artwork.Logo, "preview" => entry.Artwork.PreviewVideo, "music" => entry.Artwork.BackgroundMusic, _ => throw new InvalidDataException("Unsupported artwork slot.") };
         if (string.IsNullOrWhiteSpace(source)) { slot.Path = null; slot.Source = ArtworkSource.None; }
         else { var fileSlot = kind switch { "background" => "hero", "cover" => "grid", _ => kind }; slot.Path = await _library.ImportArtworkAsync(id, source, fileSlot); slot.Source = ArtworkSource.Manual; if (kind == "music") { entry.MusicSourceType = MusicSourceType.LocalAudioFile; entry.LocalAudioPath = slot.Path; entry.MusicProvider = "Local"; entry.MusicSourceUrl = null; entry.MusicMediaId = null; entry.MusicTrackTitle = Path.GetFileName(slot.Path); entry.IsManualMusicAssignment = true; entry.ThemeMusicIsManual = true; } }
@@ -786,8 +801,13 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         var entryId = game?.AppId ?? (_artworkTargets.TryGetValue(artworkId, out var target) ? target : folder);
         if (string.IsNullOrWhiteSpace(entryId)) throw new InvalidOperationException("Artwork target was not found.");
         var type = kind switch { "background" => SteamGridDbArtworkType.Hero, "logo" => SteamGridDbArtworkType.Logo, "icon" => SteamGridDbArtworkType.Icon, _ => SteamGridDbArtworkType.Grid };
-        var path = await _steamGridDb.DownloadAsync(artwork, entryId, type);
+        var path = await _steamGridDb.DownloadAsync(artwork, entryId, type, vertical: kind == "vertical");
         var entries = await _library.LoadAsync(); var entry = entries.FirstOrDefault(x => x.Id == entryId);
+        if (entry is null && BuiltinArtEntry(entryId) is { } builtin)
+        {
+            entry = builtin;
+            entries.Add(entry);
+        }
         if (entry is not null) { var slot = kind switch { "background" => entry.Artwork.Hero, "logo" => entry.Artwork.Logo, "icon" => entry.Artwork.Icon, "vertical" => entry.Artwork.VerticalCover, _ => entry.Artwork.Cover }; slot.Path = path; slot.Source = ArtworkSource.SteamGridDbSelected; await _library.SaveAsync(entries); }
         return new { ok = true, path = AssetUri(path) };
     }

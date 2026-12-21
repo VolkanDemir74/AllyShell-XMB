@@ -205,7 +205,7 @@ export class Xmb {
     this.mediaMode ||= { music: "all", photo: "all", video: "all" };
     const games = reuseGames && this._lastGames ? this._lastGames : await call("scan_library");
     this._lastGames = games;
-    try { this._customMenuItems = await call("menu_items_list") || []; } catch (e) { this._customMenuItems = []; }
+    try { this._customMenuItems = await call("menu_items_list", { includeBuiltinArt: true }) || []; } catch (e) { this._customMenuItems = []; }
     this._loadDetected();
     const users = await this._buildColumn("users");
     if (this.locked) { this.columns = [users]; return; }
@@ -645,7 +645,7 @@ export class Xmb {
     const el = document.createElement("div");
     const cardCls = (it.kind === "playercard" || it.kind === "friendcard") ? "item-card" : "";
     el.className = `item fresh ${it.kind === "game" ? "item-game" : ""}${it.secItem ? " sec-game" : ""}${it.kind === "video" ? " item-video" : ""} ${cardCls} ${isUserContent(it) ? "uc" : ""}`;
-    if (it.customItem || it.builtinApp === "lantern") el.classList.add("item-shortcut");
+    if (it.customItem || it.icon?.artCls === "shortcut-art") el.classList.add("item-shortcut");
     // Every non-card item carries its own title label INSIDE the item, so
     // the title travels with its icon. The selected item's label also
     // holds its description (filled in by _refreshDetail).

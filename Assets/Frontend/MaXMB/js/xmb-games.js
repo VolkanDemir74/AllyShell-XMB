@@ -227,15 +227,18 @@ export const GameMethods = {
   async _gameMediaMenu(kind, folder) {
     const m = GAME_MEDIA.find((x) => x.kind === kind); if (!m) return;
     const g = this._gameByFolder(folder);
+    const app = this._appArtworkRow(folder);
+    const entry = app && this._customMenuItems?.find(x => x.id === folder);
+    const assigned = app ? entry?.[kind === "icon" ? "assignedIcon" : kind] || (kind === "music" && entry?.musicMediaId) : g?.[m.key];
     const ext = (p) => (/\.([a-z0-9]+)$/i.exec(p || "") || [])[1]?.toLowerCase() || "";
     let files = [];
     for (const src of m.from) { try { files.push(...await call("list_media", { kind: src })); } catch (e) {} }
     const seen = new Set();
     files = files.filter((f) => f && f.path && m.exts.includes(ext(f.path)) && !seen.has(f.path) && seen.add(f.path))
       .sort((a, b) => cmpNatural(noExt(a.path.split(/[\\/]/).pop()), noExt(b.path.split(/[\\/]/).pop())));
-    const folderName = { icon: "Photos", background: "Photos", preview: "Videos", music: "Music", trophy: "Photos" }[kind];
+    const folderName = { preview: "Videos", music: "Music" }[kind] || "Photos";
     const items = [
-      ...(g && g[m.key] ? [{ label: "Remove", id: "__none__" }] : []),
+      ...(assigned ? [{ label: "Remove", id: "__none__" }] : []),
       ...(["icon", "cover", "vertical", "background", "logo"].includes(kind) ? [{ label: "Search SteamGridDB…", id: "__steam__" }] : []),
       ...(files.length ? [{ label: `From the ${folderName} Folder\u2026`, id: "__grid__" }] : []),
       { label: "Choose File\u2026", id: "__pick__" },
@@ -254,11 +257,11 @@ export const GameMethods = {
     }, () => { this.sideMenu.close(); this.overlay = null; });
   },
   async _gameArtworkSearch(folder, m) {
-    const game = this._gameByFolder(folder);
-    let searchTerm = game?.title || "";
+    const app = this._appArtworkRow(folder);
+    let searchTerm = app?.customItem?.artworkSearchName || app?.title || this._gameByFolder(folder)?.title || "";
     const edited = await new Promise((resolve) => {
       this.overlay = this.textForm;
-      this.textForm.open({ title:"Search SteamGridDB", fields:[{ key:"term", label:"Game name or Steam AppID", value:searchTerm }], submit:"Search" },
+      this.textForm.open({ title:"Search SteamGridDB", fields:[{ key:"term", label:app ? "App name" : "Game name or Steam AppID", value:searchTerm }], submit:"Search" },
         (out) => { this.textForm.close(); this.overlay=null; resolve(String(out.term || "").trim()); },
         () => { this.textForm.close(); this.overlay=null; resolve(null); });
     });
@@ -289,7 +292,10 @@ export const GameMethods = {
   },
   async _gameMediaApply(folder, m, path) {
     const g = this._gameByFolder(folder);
-    try { await call("game_media_set", { folder, kind: m.kind, path }); }
+    try {
+      if (!path && m.kind === "music" && this._appArtworkRow(folder)) await call("game_music_remove", { folder });
+      else await call("game_media_set", { folder, kind: m.kind, path });
+    }
     catch (e) { this.audio.play("error", 0.5); this._shotFeedback(String(e || "That file can't be used"), "error"); return; }
     this.audio.play(path ? "enter" : "back", 0.5);
     if (g) for (const k of ["icon", "background", "preview", "music", "trophy"]) bumpAsset(g[k]);
@@ -297,6 +303,8 @@ export const GameMethods = {
   },
   // the Game column and the open Game Settings show the game's new art / name
   async _afterGameArt(folder) {
+    const app = this._appArtworkRow(folder);
+    if (app) return this._refreshAppArtwork(app);
     await this._refreshGameColumn();
     const g = this._gameByFolder(folder);
     if (g) for (const k of ["icon", "background", "preview", "music", "trophy"]) bumpAsset(g[k]);
@@ -728,10 +736,10 @@ Are you sure you want to continue?`,
       const still = () => { const l = this._level(); return l.items[l.sel] === it && this._stillRevealed(it); };
       const show = () => {
         if (!still()) return;
-        this.$bg.classList.toggle("shortcut-bg", !!it.customItem);
+        this.$bg.classList.toggle("shortcut-bg", !!it.appArtId);
         this.$bg.style.backgroundImage = `url("${url}")`; this.$bg.classList.add("show"); this._syncWaveHidden();
         // Hide Game Title on Background (Game Settings): the name goes once the background is up
-        if (!it.customItem && (it.game ? this._gameHideTitle(it.game) : this.settings?.behavior?.gameHideTitle) && it._el) it._el.classList.add("bg-notitle");
+        if (!it.appArtId && (it.game ? this._gameHideTitle(it.game) : this.settings?.behavior?.gameHideTitle) && it._el) it._el.classList.add("bg-notitle");
       };
       im.src = url;
       (im.decode ? im.decode() : new Promise((r, j) => { im.onload = r; im.onerror = j; })).then(show, () => { if (im.naturalWidth) show(); });
@@ -748,7 +756,7 @@ Are you sure you want to continue?`,
       if (frame) {
         // the video / GIF shows in its own shape too (back to the icon's after)
         const fit = () => { frame._previewOn = true; fitArtRatio(frame, gif ? v.naturalWidth : v.videoWidth, gif ? v.naturalHeight : v.videoHeight); };
-        if (it.customItem) {
+        if (it.appArtId) {
           v.classList.add("steam-clip");
           v.addEventListener(gif ? "load" : "playing", () => v.classList.add("ready"), { once: true });
           v.addEventListener("error", () => { if (this._previewVid === v) this._removeIconPreview(); }, { once: true });

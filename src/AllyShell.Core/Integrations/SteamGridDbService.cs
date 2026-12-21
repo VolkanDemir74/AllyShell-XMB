@@ -37,12 +37,12 @@ public sealed class SteamGridDbService : IDisposable
         return result.OrderByDescending(x => x.Width == 920 && x.Height == 430).ThenByDescending(x => x.Score).ThenByDescending(x => x.Width * x.Height).ToArray();
     }
 
-    public async Task<string> DownloadAsync(SteamGridDbArtwork artwork, string entryId, SteamGridDbArtworkType type, CancellationToken token = default)
+    public async Task<string> DownloadAsync(SteamGridDbArtwork artwork, string entryId, SteamGridDbArtworkType type, CancellationToken token = default, bool vertical = false)
     {
         AllyShellPaths.EnsureCreated();
         var extension = Path.GetExtension(new Uri(artwork.Url).AbsolutePath); if (string.IsNullOrWhiteSpace(extension)) extension = ".png";
         var folder = Path.Combine(AllyShellPaths.SteamGridDbArtwork, entryId); Directory.CreateDirectory(folder);
-        var path = Path.Combine(folder, type.ToString().ToLowerInvariant() + extension);
+        var path = Path.Combine(folder, (vertical ? "vertical" : type.ToString().ToLowerInvariant()) + extension);
         using var response = await _downloads.GetAsync(artwork.Url, HttpCompletionOption.ResponseHeadersRead, token);
         if (!response.IsSuccessStatusCode) throw ErrorFor(response.StatusCode, "artwork-download");
         await using var input = await response.Content.ReadAsStreamAsync(token); await using var output = File.Create(path); await input.CopyToAsync(output, token); return path;

@@ -1,4 +1,4 @@
-import { call } from "./api.js";
+import { call, assetUrl, bumpAsset } from "./api.js";
 import { sysUrl } from "./themes.js";
 
 const LAN_LOGO = "./assets/icons/system/lantern-brand.png";
@@ -41,30 +41,68 @@ export const AppMethods = {
       sub: lanternViewer(menu.lanternAddress) ? LAN_DESC : "İlk bağlantı için sunucu IP adresini gir.",
       icon: { art: LAN_LOGO, gameArt: true, artCls: "shortcut-art" }
     });
+    for (const row of col.items) {
+      if (!row.builtinApp) continue;
+      row.appArtId = "builtin-" + row.builtinApp;
+      row.defaultIcon = row.icon;
+      this._setAppArtwork(row, this._customMenuItems?.find(x => x.id === row.appArtId));
+    }
     for (const entry of this._customMenuItems || []) {
       const category = String(entry.category || "network").toLowerCase();
       if (entry.isHidden || (category === "applications" ? "network" : category) !== id) continue;
       const fallback = ["tvvideo", "video", "music", "photo"].includes(id) ? col.icon : "icon_setting_item.png";
-      const icon = entry.icon || entry.preview
-        ? { art: entry.icon || sysUrl(fallback), preview: entry.preview, gameArt: true, artCls: "shortcut-art" }
-        : { sys: fallback };
       const webYouTube = /^youtube$/i.test(entry.name) && /^https?:\/\/(www\.)?youtube\.com\/?$/i.test(entry.target);
-      col.items.push({ kind: "action", act: "menu_launch::" + entry.id,
+      const row = { kind: "action", act: "menu_launch::" + entry.id,
         title: webYouTube ? entry.name + " (Web)" : entry.name, sub: entry.description || "",
-        customItem: entry, icon, extra: entry.background || entry.preview || entry.music || entry.musicMediaId ? entry : null });
+        appArtId: entry.id, defaultIcon: { sys: fallback } };
+      this._setAppArtwork(row, entry);
+      col.items.push(row);
     }
+  },
+
+  _setAppArtwork(row, entry) {
+    if (!row.builtinApp) row.customItem = entry;
+    row.icon = row.defaultIcon;
+    if (entry?.icon || entry?.preview) {
+      row.icon = { gameArt: true, artCls: "shortcut-art",
+        art: entry.icon ? assetUrl(entry.icon) : row.defaultIcon.art || sysUrl(row.defaultIcon.sys),
+        preview: assetUrl(entry.preview) };
+    }
+    row.extra = entry && (entry.background || entry.preview || entry.music || entry.musicMediaId) ? entry : null;
+  },
+
+  _appArtworkRow(id) {
+    if (!id) return null;
+    for (const col of this.columns || []) {
+      const row = col.items.find(it => it.appArtId === id);
+      if (row) return row;
+    }
+    return null;
+  },
+
+  async _refreshAppArtwork(row) {
+    const entries = await call("menu_items_list", { includeBuiltinArt: true });
+    const entry = entries.find(x => x.id === row.appArtId);
+    if (!entry) return this._shotFeedback("Uygulama bulunamadı.", "error");
+    this._customMenuItems = entries;
+    for (const key of ["icon", "background", "preview", "music"]) bumpAsset(entry[key]);
+    this._setAppArtwork(row, entry);
+    this._render();
+    this._onSelect();
   },
 
   _appOptions(it) {
     const rows = [{ id: "open", label: "Aç" }];
     if (it.builtinApp === "youtube") rows.push({ id: "browser", label: "Tarayıcıda Aç" });
     if (it.builtinApp === "lantern") rows.push({ id: "ip", label: "IP Ayarı" });
+    rows.push({ id: "artwork", label: "Artwork Management" });
     rows.push({ id: "move", label: "Kategori Değiştir" });
     if (it.builtinApp === "lantern") rows.push({ id: "about", label: "LANtern Hakkında" });
     const close = () => { this.sideMenu.close(); this.overlay = null; };
     this.overlay = this.sideMenu;
     this.sideMenu.open(rows, { title: it.title }, ({ id }) => {
       close();
+      if (id === "artwork") return this._artworkManagement({ folder: it.appArtId });
       if (id === "move") return this._pickAppCategory(it);
       if (id === "ip") return this._lanternAddress();
       if (id === "about") return this._lanternAbout();
