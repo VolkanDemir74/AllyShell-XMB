@@ -5,9 +5,9 @@
         Title="AllyShell HOME" WindowStyle="None" ResizeMode="NoResize"
         Background="#737373" Topmost="True" ShowInTaskbar="False"
         FontFamily="{StaticResource AllyShellFont}" FontWeight="SemiBold" Foreground="White"
-        PreviewKeyDown="OnHomeKey">
+        PreviewKeyDown="OnHomeKey" SizeChanged="OnViewportChanged">
   <Viewbox Stretch="Uniform">
-    <Grid Width="1280" Height="720" Margin="0">
+    <Grid x:Name="HomeLayout" Width="1280" Height="720">
       <ui:XmbStatus/>
       <TextBlock Text="HOME" Margin="54,87,0,0" VerticalAlignment="Top" FontSize="20"/>
       <ui:XmbConfirmation x:Name="Choices"/>

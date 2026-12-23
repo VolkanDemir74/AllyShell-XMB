@@ -1,4 +1,6 @@
 using System.Runtime.InteropServices;
+using System.Diagnostics;
+using Microsoft.Win32.SafeHandles;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
@@ -11,6 +13,7 @@ public partial class MainWindow
     private long _nextGuidePress;
     private long _pendingArmouryUntil;
     private GameHomeWindow? _home;
+    private int _homeGeneration;
     private HwndSource? _homeSource;
     private const int HomeHotKey = 0x414C;
     private readonly DispatcherTimer _gameFocus = new() { Interval = TimeSpan.FromMilliseconds(150) };
@@ -110,6 +113,7 @@ public partial class MainWindow
 
     private void SetExternalInput(bool suspended)
     {
+        _homeGeneration++;
         _externalInputSuspended = suspended;
         _padPresses.Clear();
         _nextGuidePress = 0;
@@ -234,6 +238,11 @@ public partial class MainWindow
             if (target == 0 && ShellHasForeground) SwitchGameInput(false);
         }
         if (target == 0 || HomeNative.GetWindowThreadProcessId(target, out var pid) == 0) return;
+        ShowHome(target, pid, webApp);
+    }
+
+    private void ShowHome(nint target, int pid, bool webApp, Action<GameHomeWindow>? configureExit = null)
+    {
         bool ValidTarget() => webApp ? _webBridge?.IsWebAppWindow(target, pid) == true : _webBridge?.IsHomeTarget(pid) == true;
         if (!ValidTarget())
         {
@@ -251,6 +260,8 @@ public partial class MainWindow
         _padPresses.Clear();
         if (_pad != null) { _pad.BackgroundMode = false; _pad.HomeNavigation = true; }
         var menu = _home = new GameHomeWindow(webApp);
+        var generation = ++_homeGeneration;
+        configureExit?.Invoke(menu);
         // Deactivation alone is not dismissal: some games immediately retake
         // focus. Dismiss on an actual switch to another application instead.
         var watch = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
@@ -289,8 +300,9 @@ public partial class MainWindow
             // can activate the black launcher window behind it.
             if (!webApp) _resumeUntil = Environment.TickCount64 + 1200;
             RestoreTarget(target);
-            if (menu.Choice == HomeChoice.RequestExit)
-                HomeNative.PostMessage(target, 0x0010, 0, 0); // WM_CLOSE, let the game handle saves/prompts.
+            if (menu.Choice != HomeChoice.RequestExit) return;
+            if (webApp) HomeNative.PostMessage(target, 0x0010, 0, 0);
+            else _ = RequestGameExitAsync(target, pid, generation);
         };
         menu.Closed += (_, _) =>
         {
@@ -303,6 +315,50 @@ public partial class MainWindow
         menu.Activate();
         if (HomeNative.GetForegroundWindow() == target)
             ActivateShell(new WindowInteropHelper(menu).Handle, target);
+    }
+
+    private async Task RequestGameExitAsync(nint target, int pid, int generation)
+    {
+        // Pin this process before WM_CLOSE. Never reopen a PID after waiting, or kill a process tree.
+        const uint terminate = 0x0001;
+        using var handle = HomeNative.OpenProcess(terminate, false, pid);
+        var posted = HomeNative.PostMessage(target, 0x0010, 0, 0);
+        await Task.Delay(posted ? 6000 : 600);
+
+        bool SameGame() => _externalInputSuspended && !_inTray && !AllowExit &&
+            HomeNative.GetWindowThreadProcessId(target, out var current) != 0 && current == pid &&
+            IsTrackedWindow(target);
+
+        // Let the game display its own save/exit dialog. Never interrupt another app or HOME session.
+        if (generation != _homeGeneration || _home != null || !SameGame() ||
+            HomeNative.GetForegroundWindow() != target) return;
+
+        const string denied = "Windows izin vermedi. Oyunun kendi menüsünden çıkmayı dene.";
+        string name;
+        try
+        {
+            using var game = Process.GetProcessById(pid);
+            name = game.ProcessName;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            name = "Oyun";
+        }
+
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ShowHome(target, pid, webApp: false, configureExit: menu =>
+        {
+            menu.Closed += (_, _) => closed.TrySetResult();
+            if (handle.IsInvalid) { menu.ShowExitError(denied); return; }
+            menu.OfferForceExit(name, () =>
+            {
+                if (_home != menu || _homeTarget != target || !HomeOwnsPad(menu) || !SameGame())
+                    return "Oyun penceresi değişti. İşlem iptal edildi.";
+                if (HomeNative.TerminateProcess(handle, 1)) return null;
+                return Marshal.GetLastWin32Error() == 5 ? denied : "Oyun işlemi sonlandırılamadı.";
+            });
+        });
+        if (_home != null) await closed.Task;
     }
 
     private static class HomeNative
@@ -319,6 +375,8 @@ public partial class MainWindow
         [DllImport("user32.dll")] internal static extern bool ShowWindowAsync(nint hwnd, int command);
         [DllImport("user32.dll")] internal static extern uint GetWindowThreadProcessId(nint hwnd, out int pid);
         [DllImport("user32.dll")] internal static extern bool PostMessage(nint hwnd, uint message, nint w, nint l);
+        [DllImport("kernel32.dll", SetLastError = true)] internal static extern SafeProcessHandle OpenProcess(uint access, bool inherit, int pid);
+        [DllImport("kernel32.dll", SetLastError = true)] internal static extern bool TerminateProcess(SafeProcessHandle process, uint exitCode);
         [DllImport("user32.dll")] internal static extern nint MonitorFromWindow(nint hwnd, uint flags);
         [DllImport("user32.dll")] internal static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
         [DllImport("user32.dll")] internal static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int width, int height, uint flags);

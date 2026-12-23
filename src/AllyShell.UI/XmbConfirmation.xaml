@@ -43,8 +43,7 @@
       </Setter>
     </Style>
   </UserControl.Resources>
-  <Viewbox Stretch="Uniform">
-    <Grid Width="1280" Height="720">
+    <Grid>
       <Border Margin="0,122,0,108" BorderBrush="#99FFFFFF" BorderThickness="0,1">
         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,0,0,29">
           <TextBlock x:Name="Prompt" MaxWidth="850" TextWrapping="Wrap" TextAlignment="Center" FontSize="18" HorizontalAlignment="Center"/>
@@ -59,5 +58,4 @@
       <TextBlock Text="Ⓐ  Onayla" FontFamily="Segoe UI Symbol" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,623,256,0" FontSize="18"/>
       <TextBlock Text="Ⓑ  Geri" FontFamily="Segoe UI Symbol" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="256,623,0,0" FontSize="18"/>
     </Grid>
-  </Viewbox>
 </UserControl>
