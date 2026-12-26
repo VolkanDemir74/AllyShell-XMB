@@ -9,6 +9,7 @@
 // (no lines.qrc, no WebGL2 half-float support), linkev's is used instead.
 
 import { RealWave } from "./wavegl.js";
+import { waveQualityOf } from "./wave-quality.js";
 import { OriginalWave } from "./ps3wave/original.js";
 import { ps3Background } from "./ps3wave/background.js";
 
@@ -44,6 +45,7 @@ export class WaveBackground {
     this._params = {};
     // (the Wave Style last chosen on this computer: the one it starts with)
     this.style = opts.style === "linkev" ? "linkev" : "original";
+    this.quality = waveQualityOf(opts.quality);
     // Graphics safety: the Original wave is used once it has run well on this
     // computer. Not yet: a "trial" is noted while it starts, so if the system
     // freezes or closes then, the next start goes straight to linkev's. Marked
@@ -220,7 +222,7 @@ export class WaveBackground {
     this.activeStyle = kind;
     if (!canvas) { this.real = null; return; }
     if (kind === "original") {
-      const w = this.real = new OriginalWave(canvas);
+      const w = this.real = new OriginalWave(canvas, this.quality);
       // (not proven on this computer yet: a trial until its first seconds ran well)
       if (this._guardState().originalWave !== "ok") this._guardSet("trial", null);
       w.onHealthy = () => { if (this.real === w && this._guardState().originalWave !== "ok") this._guardSet("ok", null); };
@@ -236,7 +238,7 @@ export class WaveBackground {
       };
       w.onFail = fail;
       w.ready.then(() => { if (this.real === w) { this.updateMenuTint(); this.onStyleChange && this.onStyleChange(); } }, fail);
-    } else this.real = new RealWave(canvas);
+    } else this.real = new RealWave(canvas, this.quality);
     this.real.resetParams();
     this.real.applyParams(this._params);
     this._syncReal();
@@ -271,6 +273,14 @@ export class WaveBackground {
   // (kept, so a renderer made later (another Wave Style for another user, or
   // the linkev wave taking over from an Original wave that failed) gets it too)
   setStill(on) { this.still = !!on; if (this.real) this.real.setStill(this.still); }
+  setQuality(id) {
+    const quality = waveQualityOf(id);
+    if (quality === this.quality) return;
+    this.quality = quality;
+    // A parked visualizer can still hold a full-size multisample buffer.
+    this._dropParked();
+    this.real?.setQuality(quality);
+  }
   // (hidden behind an item's own background: the PS3 theme's animated
   // background holds still under it too, p3tbg.js)
   setHidden(h) { this.hidden = h; if (this.real) this.real.setHidden(h); document.body.classList.toggle("bgcovered", !!h); }

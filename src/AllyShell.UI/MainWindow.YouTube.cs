@@ -36,6 +36,7 @@ public partial class MainWindow
             await view.EnsureCoreWebView2Async(env);
             if (_youtube != view) return;
             var core = view.CoreWebView2;
+            core.IsMuted = !_audioActive;
             core.Settings.IsWebMessageEnabled = false;
             core.Settings.AreHostObjectsAllowed = false;
             core.Settings.AreDevToolsEnabled = false;
@@ -139,7 +140,7 @@ public partial class MainWindow
         EnableYouTubePointer();
         if (!string.IsNullOrWhiteSpace(query))
             core.Navigate(YouTubeHome + "results?search_query=" + Uri.EscapeDataString(query));
-        core.IsMuted = false;
+        core.IsMuted = !_audioActive;
     }
 
     private void CloseYouTube(string? error = null, bool notify = true)

@@ -328,6 +328,9 @@ body:has(.shortcut-import, .xmb-confirm) #infobox {
   transition: left 0.34s cubic-bezier(.34,1.08,.42,1), top 0.34s cubic-bezier(.34,1.08,.42,1), opacity 0.34s ease; cursor: pointer; }
 .cat .sysicon { width: 11.25vh; height: 11.25vh; opacity: 0.85; }
 .cat.sel .sysicon { width: 16.51vh; height: 16.51vh; opacity: 0.9; }
+/* Imported category icons may fill the entire square, including the label area. */
+.cat .sysicon.p3t-icon { width: 8.5vh; height: 8.5vh; }
+.cat.sel .sysicon.p3t-icon { width: 10.8vh; height: 10.8vh; }
 /* on a bright background (yellow, gold, silver months) the console's icons
    are nearly solid, so they stand out from it */
 :root[data-bright-bg][data-istyle="glasslive"] .cat .sysicon:not(.coloricon), :root[data-bright-bg][data-istyle="glasslive"] .item .sysicon:not(.coloricon) { opacity: 1; }
@@ -410,7 +413,7 @@ body.gm-sub .item-setval, .item.gm-open .item-setval, .item.gm-band .item-setval
 /* Every row's title lives INSIDE its item, so title and icon always move
    together. The title line is centred on the icon; the selected row's
    description lines flow downward under it (music: artist line above). */
-.item-label { position: absolute; left: 50%; top: 50%; margin-left: 6.04vw;
+.item-label { --label-offset: 6.04vw; position: absolute; left: 50%; top: 50%; margin-left: var(--label-offset);
   transform: translateY(calc(var(--title-lh, 3.6vh) * -0.5 + 0.33vh));
   width: max-content; pointer-events: none; transition: opacity .35s ease, translate .2s ease; }
 .il-body { max-width: 49.5vw; }
@@ -418,9 +421,23 @@ body.gm-sub .item-setval, .item.gm-open .item-setval, .item.gm-band .item-setval
    Inherit disabled pointer handling from anchors and outgoing rows. */
 .item-col:not(.grid, .panel-on) > .item > .item-label,
 .item-col > .item > .item-setval { pointer-events: inherit; }
+.item-col:not(.grid) > .item > .item-label {
+  --hit-left: 4.6vh;
+  --hit-height: 7.4vh; /* compact rows are spaced 80 / 1080 apart */
+}
+.item-col:not(.grid) > .item.sel > .item-label {
+  --hit-left: 9.2vh;
+  --hit-height: 18.4vh;
+}
+.item-col:not(.grid) > .item > .item-label:is(.il-game, .il-video) { --hit-left: 4.3vw; }
+.item-col:not(.grid) > .item.sel > .item-label:is(.il-game, .il-video) {
+  --hit-left: calc(var(--label-offset) - .3vw);
+  --hit-height: clamp(18.4vh, 11.8vw, 24vh);
+}
 .item-col:not(.grid) > .item > .item-label::before {
-  content: ""; position: absolute; left: -6.04vw; right: -1vw;
-  top: calc(var(--title-lh, 3.6vh) * .5 - .33vh - 3.6vh); height: 7.2vh;
+  content: ""; position: absolute; left: calc(0px - var(--label-offset) - var(--hit-left)); right: -1vw;
+  top: calc(var(--title-lh, 3.6vh) * .5 - .33vh - var(--hit-height) * .5); height: var(--hit-height);
+  z-index: -1;
   border-radius: .8vh;
 }
 .item-col.labels-idle .item:not(.sel) > .item-label,
@@ -434,12 +451,12 @@ body.gm-sub .item-setval, .item.gm-open .item-setval, .item.gm-band .item-setval
    same line as every other item's title (photos, documents, songs...); chosen,
    further out, beside the large icon (further still for an icon wide enough
    to need it), moving out smoothly as the icon grows */
-.item-label.il-game { margin-left: 6.04vw; transition: opacity .35s ease, margin-left .24s ease; }
-.item.sel .item-label.il-game { margin-left: 10.21vw; }
-.item.sel.ar-item .item-label.il-game { margin-left: max(10.21vw, calc(4.66vw * var(--ar, 1.7778) + 1.55vw)); }
+.item-label.il-game { transition: opacity .35s ease, margin-left .24s ease; }
+.item.sel .item-label.il-game { --label-offset: 10.21vw; }
+.item.sel.ar-item .item-label.il-game { --label-offset: max(10.21vw, calc(4.66vw * var(--ar, 1.7778) + 1.55vw)); }
 /* media folders: Photo and Video folder titles are on the same line as the
    other items' titles (the default); Music folders sit at the capture's x 677 */
-.item-label.il-fmusic { margin-left: 5.83vw; }
+.item-label.il-fmusic { --label-offset: 5.83vw; }
 .il-title { font-size: var(--label-size, 2.95vh); line-height: var(--title-lh, 3.6vh); white-space: nowrap; }
 .item.sel .il-title { font-size: var(--title-size, 2.94vh); font-weight: 600; animation: xmbLabelGlow 3.4s ease-in-out infinite; }
 .il-pre { display: none; position: absolute; left: 0; bottom: 100%; margin-bottom: -0.5vh;
@@ -565,7 +582,7 @@ body:has(#sidemenu.show) .item-shortcut.sel .d-sub { max-width: 23.5vw; }
 .art-frame.vid-thumb .art-img, .art-frame.vid-thumb .preview-vid { object-fit: cover; }
 /* titles line up with the other rows; only the selected (large) thumbnail
    pushes its own title out */
-.item.sel .item-label.il-video { margin-left: 10.21vw; }
+.item.sel .item-label.il-video { --label-offset: 10.21vw; }
 .il-vsub { font-size: 1.8vh; font-weight: 600; letter-spacing: 0.03em; opacity: 0.95; margin-top: -0.3vh; }
 /* photo thumbnails: square preview of the image (T8) */
 .art-frame.photo-thumb { width: 6.6vh; aspect-ratio: 1; border-radius: 0; }

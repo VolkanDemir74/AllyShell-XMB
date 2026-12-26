@@ -7,6 +7,7 @@ import { call, cmpNatural, noExt, stillUrl } from "./api.js";
 import { clearShades } from "./iconshade.js";
 import { forgetWaveCache, moveWaveCache } from "./ps3wave/wavecache.js";
 import { glassLayer } from "./glasslayer.js";
+import { WAVE_QUALITIES, waveQualityOf } from "./wave-quality.js";
 
 // the colour settings a PS3 theme's Theme Color sets while it's in use (see xmb-themes.js _tcol)
 const THEME_COLOR_CTLS = ["bgcolor", "wavecolor", "dotcolor", "foldercolor"];
@@ -77,7 +78,7 @@ export const SettingsMethods = {
         { kind: "drill", title: "Wave and Sparkles Personalization", icon: SI, childrenFn: this._wavePersonalizationItems },
       ] },
       { kind: "drill", title: "Icons", icon: SI, children: [
-        { kind: "setting", ctl: "iconcoloron", title: "Icon Color", icon: SI, sub: "On: Make all icons share the same color." },
+        { kind: "setting", ctl: "iconcoloron", title: "Icon Color", icon: SI, sub: "PS3 themes keep their own colors unless Tint Theme Icons is enabled in Custom Settings." },
         { kind: "setting", ctl: "iconcolor", title: "Icon Color Pick", icon: SI },
         { kind: "setting", ctl: "iconstyle", title: "Icon Style", icon: SI },
         { kind: "setting", ctl: "reactivebg", title: "Reactive Icons over Background/Overlay", icon: SI,
@@ -108,10 +109,10 @@ export const SettingsMethods = {
       "Theme Settings": themeItems,
       "Sound Settings": [
         { kind:"drill", title:"Game Theme Music", icon:SI, childrenFn:this._gameThemeMusicSettingsItems },
-        { kind: "setting", ctl: "bgaudio", title: "Play Audio in Background", icon: SI,
-          sub: "Keeps all the system's audio playing when the system is out of focus." },
         { kind: "setting", ctl: "startsound", title: "Startup Sound", icon: SI },
         { kind: "setting", ctl: "sfx", title: "Sound Effects", icon: SI },
+        { kind: "setting", ctl: "selectionClick", title: "Selection Click", icon: SI,
+          sub: "Play the navigation click when selecting, confirming, opening options or going back." },
         { kind: "setting", ctl: "sfxvol", title: "Sound Effects Volume", icon: SI },
         { kind: "setting", ctl: "musicvol", title: "Music Volume", icon: SI },
         { kind: "setting", ctl: "volume", title: "System Volume", icon: SI },
@@ -192,6 +193,8 @@ export const SettingsMethods = {
       ],
       "Display Settings": [
         { kind: "setting", ctl: "resolution", title: "Resolution", icon: SI },
+        { kind: "setting", ctl: "wavequality", title: "Wave Quality", icon: SI,
+          sub: "Lower the wave resolution to reduce GPU load. Menu text and icons stay sharp." },
         { kind: "setting", ctl: "fullscreen", title: "Full Screen", icon: SI },
         { kind: "setting", ctl: "brightness", title: "Brightness", icon: SI },
         { kind: "setting", ctl: "fpscap", title: "Framerate", icon: SI },
@@ -322,6 +325,9 @@ export const SettingsMethods = {
       {kind:"action",act:"medit_text::description",title:"Description",sub:d.description||"Not Set",icon:SI},
       {kind:"action",act:"medit_choice::itemType",title:"Item Type",sub:d.itemType,icon:SI},
       {kind:"action",act:"medit_choice::category",title:"Category",sub:this._menuCategoryName(d.category),icon:SI},
+      ...(/^games?$/i.test(d.category) ? [
+        {kind:"setting",ctl:"shortcutPlatform",title:"Platform",icon:SI},
+      ] : []),
       {kind:"action",act:"medit_choice::source",title:"Source",sub:d.source,icon:SI},
       {kind:"action",act:"medit_target",title:"Target",sub:d.target||"Not Set",icon:SI},
       {kind:"action",act:"medit_text::arguments",title:"Arguments",sub:d.arguments||"None",icon:SI},
@@ -563,6 +569,7 @@ export const SettingsMethods = {
     }
   },
   _ctlValue(ctl) {
+    if (ctl === "shortcutPlatform") return this._menuDraft?.platform?.trim() || "PC";
     if (ctl && ctl.startsWith("gm:")) return this._gmValue(ctl);
     if (ctl && ctl.startsWith("gmf:")) return this._gmfValue(ctl);
     if (ctl && ctl.startsWith("secft:")) return this._secftValue(ctl);
@@ -601,7 +608,7 @@ export const SettingsMethods = {
       case "dots": return u?.theme?.[this._wk("dotsEnabled")] === false ? "Off" : "On";
       case "dotcolor": return colorName(this._tcol(this._wk("dotColor")), true);
       case "sfx": return u?.soundEnabled === false ? "Off" : "On";
-      case "bgaudio": return s?.behavior?.playAudioBackground === false ? "Off" : "On";
+      case "selectionClick": return u?.selectionClick === false ? "Off" : "On";
       case "keepsongs": return s?.behavior?.keepPreloadedSongs ? "On" : "Off";
       case "mpvisualizer": return s?.behavior?.mpVisualizer === false ? "Off" : "On";
       case "gamenotitle": return s?.behavior?.gameHideTitle ? "On" : "Off";
@@ -634,6 +641,7 @@ export const SettingsMethods = {
       case "chroma": return (u?.theme?.chromaStrength ?? 0.5).toFixed(2);
       case "vsync": return s?.behavior?.vsync === false ? "Off" : "On";
       case "fpscap": return fpsCapLabel(s?.behavior?.fpsCap);
+      case "wavequality": return waveQualityOf(s?.behavior?.waveQuality).label;
       case "stillwaves": return s?.behavior?.stillWaves ? "On" : "Off";
       case "menublur": return MENU_BLUR.find((m) => m[0] === menuBlurOf(s?.behavior))[1];
       case "lowpower": return s?.behavior?.lowPowerMode ? "On" : "Off";
@@ -688,7 +696,12 @@ export const SettingsMethods = {
       case "waves": { const k = this._wk("wavesEnabled"); u.theme[k] = u.theme[k] === false; this._applyWaveLook(); this._persistUser(); break; }
       case "dots": { const k = this._wk("dotsEnabled"); u.theme[k] = u.theme[k] === false; this._applyWaveLook(); this._persistUser(); break; }
       case "sfx": u.soundEnabled = u.soundEnabled === false; this.audio.enabled = u.soundEnabled; this._persistUser(); break;
-      case "bgaudio": s.behavior.playAudioBackground = s.behavior.playAudioBackground === false; this.audio.playInBackground = s.behavior.playAudioBackground; this._persistSettings(); break;
+      case "selectionClick":
+        u.selectionClick = u.selectionClick === false;
+        this.audio.selectionClick = u.selectionClick;
+        this._persistUser();
+        if (u.selectionClick) this.audio.play("enter", 0.5);
+        break;
       case "keepsongs": s.behavior.keepPreloadedSongs = !s.behavior.keepPreloadedSongs; this._persistSettings(); break;
       case "mpvisualizer": s.behavior.mpVisualizer = s.behavior.mpVisualizer === false; this._persistSettings(); this._syncVisualizer(); break;
       case "iconcoloron": {
@@ -718,6 +731,11 @@ export const SettingsMethods = {
       case "fullscreen": s.behavior.fullscreen = !s.behavior.fullscreen; call("set_fullscreen", { enable: s.behavior.fullscreen }); this.cbs.onFullscreen && this.cbs.onFullscreen(s.behavior.fullscreen); this._persistSettings();
         setTimeout(() => this._applyResolution(), 350); break;
       case "resolution": this._cycleResolution(1); return;
+      case "wavequality": {
+        const i = WAVE_QUALITIES.indexOf(waveQualityOf(s.behavior.waveQuality));
+        this._setWaveQuality(WAVE_QUALITIES[(i + 1) % WAVE_QUALITIES.length].id);
+        break;
+      }
       case "iconstyle": this._cycleIconStyle(1); return;
       case "reactivebg": u.theme.reactiveBackdrop = !u.theme.reactiveBackdrop; this._persistUser(); glassLayer().setBackdrop(u.theme.reactiveBackdrop); break;
       // (the folders drawn again with their pictures)
@@ -892,6 +910,10 @@ export const SettingsMethods = {
       if (m && m.labels) return list(m.labels.map((l, i) => [i, l]), Math.round(this._waveParamValue(ctl)),
         (v) => { (t.waveParams ||= {})[`${m.group}:${m.key}`] = v; this.wave.setWaveParam(m.group, m.key, v); this._persistUser(); });
     }
+    if (ctl === "shortcutPlatform") return this._consoleChoices(it.title, cur, (platform) => {
+      this._menuDraft.platform = platform;
+      this._menuEditorRefresh();
+    });
     if (ctl.startsWith("gmf:")) return this._consoleChoices(it.title, cur, (v) => this._gmfSet(ctl, v));
     if (ctl.startsWith("secft:")) return this._secftChoices(ctl);
     if (ctl.startsWith("gm:")) {
@@ -921,6 +943,8 @@ export const SettingsMethods = {
       case "iconstyle": return list(ICON_STYLES, this._iconStyle(),
         (v) => { t.iconStyle = v; this._persistUser(); this._rememberIconStyle(); this._applyIconStyle(); this._render(); this._onSelect(); });
       case "menublur": return list(MENU_BLUR, menuBlurOf(b), (v) => this._setMenuBlur(v));
+      case "wavequality": return list(WAVE_QUALITIES.map(q => [q.id, `${q.label} (${q.maxHeight}p)`]),
+        waveQualityOf(b.waveQuality).id, v => this._setWaveQuality(v));
       case "fpscap": return list(FPS_CAPS.map((c) => [c, fpsCapLabel(c)]), fpsCapOf(b.fpsCap),
         (v) => { b.fpsCap = v; this._persistSettings(); this._applyPerformance(); });
       case "resolution": return list(RESOLUTIONS.map((r) => [r, r === "native" ? "Native" : r.replace("x", " × ")]), b.resolution || "native",
@@ -1013,11 +1037,18 @@ export const SettingsMethods = {
     const b = this.settings?.behavior || {};
     const cap = fpsCapOf(b.fpsCap);
     window.__xmbFpsCap = cap === "display" ? 0 : +cap;
+    this.wave.setQuality(b.waveQuality);
     this.wave.setStill && this.wave.setStill(!!b.stillWaves);
     // Menu Blur (styles.css: body.nomenublur = Off, body.menublur-all = All)
     const mb = menuBlurOf(b);
     document.body.classList.toggle("nomenublur", mb === "off");
     document.body.classList.toggle("menublur-all", mb === "all");
+  },
+  _setWaveQuality(id) {
+    (this.settings.behavior ||= {}).waveQuality = id;
+    this._applyPerformance();
+    this._persistSettings();
+    this._fillSetVals(this._level());
   },
   _setMenuBlur(v) {
     const b = this.settings.behavior ||= {};

@@ -2,6 +2,28 @@
 // controls and links, including cards inserted as the page scrolls.
 (() => {
   if (window !== top || !["www.youtube.com", "youtube.com", "consent.youtube.com", "consent.google.com"].includes(location.hostname)) return;
+  let endFade;
+  window.__allyFadeIn = () => {
+    endFade?.();
+    const playing = [...document.querySelectorAll("video,audio")].filter(m => !m.paused && !m.muted);
+    if (!playing.length) return;
+    const targets = playing.map(m => ({ media: m, volume: m.volume, last: m.volume }));
+    const start = performance.now();
+    let frame;
+    const step = (finish = false) => {
+      const t = finish ? 1 : Math.min(1, (performance.now() - start) / 1100);
+      for (const item of targets) {
+        // Leave any volume adjustment made during the fade in the user's hands.
+        if (item.media.volume !== item.last) continue;
+        item.media.volume = item.last = item.volume * t * t * (3 - 2 * t);
+      }
+      if (t < 1) frame = requestAnimationFrame(() => step());
+      else endFade = null;
+    };
+    endFade = () => { cancelAnimationFrame(frame); step(true); };
+    step();
+  };
+  window.addEventListener("pagehide", () => endFade?.());
   const links = 'a[href*="/watch?"],a[href*="/shorts/"],a[href*="/playlist?"]';
   const search = 'input[name="search_query"],input[type="search"]';
   const signIn = 'a[href^="https://accounts.google.com/"],a[href^="/signin"],a[href^="https://www.youtube.com/signin"]';

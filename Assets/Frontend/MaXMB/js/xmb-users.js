@@ -58,6 +58,8 @@ export const UserMethods = {
       if ((fresh.psnAccountId || null) !== want) { fresh.psnAccountId = want; call("save_user", { user: fresh }); } }
     this.cbs.onProfileChange(user);
     this.audio.enabled = user.soundEnabled !== false;
+    // Muting the old beep should not silence the new navigation click.
+    this.audio.selectionClick = user.selectionClick !== false;
     this.audio.musicEnabled = user.musicEnabled !== false;
     this._applyBgMusic();
     this._migrateWaveSettings(); this._migrateWaveV3();
@@ -310,7 +312,6 @@ export const UserMethods = {
     this.audio.setMasterVolume((b.volume ?? 100) / 100);
     this.audio.setMusicVolume((b.musicVolume ?? 100) / 100);
     this.audio.setSfxVolume((b.sfxVolume ?? 100) / 100);
-    this.audio.playInBackground = b.playAudioBackground !== false;
     this.audio.setBufferingVolume((b.bufferingVolume ?? 15) / 100);
     this.audio.setBuffering(b.bufferingSound === true);
     this._applyBrightness(b.brightness ?? 100);

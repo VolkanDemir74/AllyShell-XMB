@@ -43,7 +43,7 @@ export const GameMethods = {
       : { art, preview: prev };
     return { kind: "game", title: gameName(g), sub: g.isDisc ? "" : this._fmtCreated(g.created), icon, game: g };
   },
-  // Game section sort (Square): All / By Format (console) / By Album
+  // Platform folders use the badge label. Format folders use the full system name.
   _groupGames(entries) {
     const byTitle = (a, b) => cmpNatural(String(a.title), String(b.title));
     const mode = this._mediaMode("game");
@@ -53,15 +53,18 @@ export const GameMethods = {
     const byCreatedUp = (a, b) => cmpText(String(a.game.created || ""), String(b.game.created || "")) || byTitle(a, b);
     const played = this.user?.gamePlayed || {};
     const byPlayed = (a, b) => (Date.parse(b.game.lastPlayedAt || 0) || played[b.game.folder] || 0) - (Date.parse(a.game.lastPlayedAt || 0) || played[a.game.folder] || 0) || byTitle(a, b);
-    const fmtName = (e) => FORMAT_NAMES[e.game.console] || e.game.console || "PS3";
+    const platform = (e) => e.game.console?.trim() || "PC";
+    const fmtName = (e) => FORMAT_NAMES[platform(e)] || platform(e);
     const byFormat = (a, b) => cmpBase(fmtName(a), fmtName(b)) || byCreated(a, b);
     const order = { created_desc: byCreated, created_asc: byCreatedUp, recent: byPlayed, name_az:byTitle, name_za:(a,b)=>byTitle(b,a), most_played:(a,b)=>(b.game.totalSeconds||0)-(a.game.totalSeconds||0)||byPlayed(a,b), manual:()=>0, format: byFormat }[this._gameSortId()] || byPlayed;
     // a game with no icon that isn't inside a folder gets the default game icon
     const withDefault = (e) => e.icon.art ? e : { ...e, icon: { ...e.icon, art: "./assets/icons/system/default_game.png", noIcon: true } };
-    if (mode !== "format" && mode !== "album") return [...entries].sort(order).map(withDefault);
+    const groupBy = mode === "platform" ? platform : mode === "format" ? fmtName
+      : mode === "album" ? (e) => e.game.album || "Unknown" : null;
+    if (!groupBy) return [...entries].sort(order).map(withDefault);
     const groups = new Map();
     for (const e of entries) {
-      const k = mode === "format" ? (FORMAT_NAMES[e.game.console] || e.game.console || "PS3") : (e.game.album || "Unknown");
+      const k = groupBy(e);
       if (!groups.has(k)) groups.set(k, []);
       groups.get(k).push(e);
     }
@@ -865,8 +868,8 @@ Are you sure you want to continue?`,
     ], subs: {
       sort: { options: [{ id:"recent", label:"Last Played" }, { id:"name_az", label:"Name A-Z" }, { id:"name_za", label:"Name Z-A" },
         { id:"created_desc", label:"Recently Added" }, { id:"most_played", label:"Most Played" }, { id:"manual", label:"Manual Order" }, { id:"format", label:"Format" }], current: this._gameSortId() },
-      // (listed By Format, By Album, All, as on the console)
-      group: { options: ["format", "album", "all"].map((id) => MEDIA_MODES.game.find((m) => m.id === id)).filter(Boolean).map((m) => ({ id: m.id, label: m.label })),
+      // Keep All last in the options menu and first in the Square cycle.
+      group: { options: [...MEDIA_MODES.game.slice(1), MEDIA_MODES.game[0]],
         current: this._mediaMode("game") },
     } }, (id, val) => {
       if (id === "sort") { if (this.user) { this.user.gameSort = val; this._persistUser(); } this.gameMenu.close(); done(); this._refreshGameColumn(); return; }
@@ -1090,11 +1093,11 @@ Are you sure you want to continue?`,
       fb.dataset.launchTitle = (game.title || "Oyun") + " başlatılıyor…";
     }, 2200);
     const music = [this.audio.bg, this.audio.preview].filter((a) => a && !a.paused);
-    const vols = music.map((a) => a.volume), t0 = performance.now(), FADE = 900;
+    const vols = music.map((a) => this.audio.mediaVolume(a)), t0 = performance.now(), FADE = 900;
     await new Promise((res) => {
       const step = () => {
         const k = Math.min(1, (performance.now() - t0) / FADE);
-        music.forEach((a, i) => { a.volume = vols[i] * (1 - k); });
+        music.forEach((a, i) => { this.audio.setMediaVolume(a, vols[i] * (1 - k)); });
         if (k < 1) requestAnimationFrame(step); else res();
       };
       requestAnimationFrame(step);
@@ -1103,7 +1106,7 @@ Are you sure you want to continue?`,
     this._stopGameMedia();
     this.audio.enabled = false; this.audio.musicEnabled = false;
     this.audio.enterGame(); this._inGame = true; this._launching = false; this.setLowPower(2);
-    music.forEach((a, i) => { a.volume = vols[i]; });   // (paused by enterGame; back at their volume for later)
+    music.forEach((a, i) => { this.audio.setMediaVolume(a, vols[i]); });   // (paused by enterGame; back at their volume for later)
     document.body.classList.add("in-game");
     // (the Music Player's sound graph, if it was used: stopped too, until the user is back)
     const tapCtx = this.musicPlayer?._tap?.ctx, tapWas = tapCtx && tapCtx.state === "running";

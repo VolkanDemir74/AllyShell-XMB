@@ -37,7 +37,10 @@ const waveGuard = {
 // (it starts with the Wave Style last chosen here: xmb.js keeps it in settings.graphics.waveStyle)
 // (Keep Personalization Options when Booting Off: the original look until someone signs in)
 const keepLook = settings.behavior?.keepBootLook !== false;
-const wave = new WaveBackground(document.getElementById("wave"), { guard: waveGuard, style: keepLook ? (settings.bootLook?.waveEngine || settings.graphics?.waveStyle) : undefined });
+const wave = new WaveBackground(document.getElementById("wave"), {
+  guard: waveGuard, quality: settings.behavior?.waveQuality,
+  style: keepLook ? (settings.bootLook?.waveEngine || settings.graphics?.waveStyle) : undefined,
+});
 // (the rest of the look before anyone signs in: xmb.js start, _bootLookApply)
 wave.resetWaveParams();
 const infobox = new InfoBox(document.getElementById("infobox"),
@@ -52,7 +55,6 @@ audio.setSfxVolume((settings.behavior?.sfxVolume ?? 100) / 100);
 // packs may change menu sounds but never the boot role.
 const _dim = document.getElementById("dim");
 if (_dim) _dim.style.opacity = String(Math.max(0, Math.min(1, (100 - (settings.behavior?.brightness ?? 100)) / 100)));
-audio.playInBackground = settings.behavior?.playAudioBackground !== false;
 infobox.setTimeFormat(settings.behavior?.timeFormat || "24");
 infobox.setDateFormat(settings.behavior?.dateFormat || "DD/MM/YYYY");
 
@@ -119,13 +121,10 @@ window.__xmbListHold = () => { try { return !xmb.overlay && !xmb.locked && xmb._
 startMarquees();
 startGlyphs();
 
-// "Play Audio in Background" = Off pauses audio when the app loses focus.
-const _bgAudioSync = () => {
-  if (document.hidden) audio.suspendForBackground(); else audio.resumeFromBackground();
-};
-document.addEventListener("visibilitychange", _bgAudioSync);
-window.addEventListener("blur", () => { if (!audio.playInBackground) audio.suspendForBackground(); xmb.setLowPower(1); });
-window.addEventListener("focus", () => { audio.resumeFromBackground(); xmb.setLowPower(0);
+// The host mutes both WebViews on deactivation and starts this fade before unmuting.
+window.__allyFadeIn = () => audio.fadeIn([xmb.musicPlayer.audioEl, xmb.videoViewer.video]);
+window.addEventListener("blur", () => xmb.setLowPower(1));
+window.addEventListener("focus", () => { xmb.setLowPower(0);
   // (back in the System after adding files in Windows: a custom section on
   // screen is read again, so they show at once)
   const c = xmb.columns && xmb.columns[xmb.selCat];
@@ -331,6 +330,12 @@ function kbRepTick() {
 let _focusedAt = -1e9;
 window.addEventListener("focus", () => { _focusedAt = performance.now(); });
 window.addEventListener("keydown", (e) => {
+  // Leave task switching to Windows, including when Alt has a saved binding.
+  if (e.key === "Alt" || e.code === "AltLeft" || e.code === "AltRight" || (e.altKey && e.code === "Tab")) {
+    kbRepStop();
+    e.stopImmediatePropagation();
+    return;
+  }
   audio.unlock();
   Input.lastKind = "keyboard";
   if (xmb.overlay?.handleKeyDown?.(e)) return;

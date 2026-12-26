@@ -11,6 +11,7 @@
 // (ps3wave/background.js: drawn from its lines.qrc, or measured without it).
 
 import { ps3Background } from "./ps3wave/background.js";
+import { waveSize } from "./wave-quality.js";
 
 // the whole screen covered (the Photo Viewer, the Video Player, a Music Player
 // visualizer): the wave isn't drawn meanwhile
@@ -712,7 +713,8 @@ function createParticlesLayer(gl, canvas, settings) {
 }
 
 export class RealWave {
-  constructor(canvas) {
+  constructor(canvas, quality) {
+    this.quality = quality;
     this.canvas = canvas;
     LIVE.add(this);
     this.settings = { ...REAL_WAVE_DEFAULTS, ...COMPLEX_EXTRA_DEFAULTS };
@@ -745,14 +747,13 @@ export class RealWave {
       this.ok = false;
     }
   }
+  setQuality(quality) {
+    this.quality = quality;
+    this._resize();
+  }
   _resize() {
     const gl = this.gl; if (!gl) return;
-    // Display Settings > Resolution (full screen): the background renders at
-    // the chosen resolution and is scaled to the screen
-    const rs = window.__xmbRenderScale || 0;
-    const dpr = rs ? (window.devicePixelRatio || 1) * rs : Math.min(window.devicePixelRatio || 1, 2);
-    const w = Math.max(1, Math.floor(window.innerWidth * dpr));
-    const h = Math.max(1, Math.floor(window.innerHeight * dpr));
+    const { w, h } = waveSize(this.quality);
     if (this.canvas.width !== w || this.canvas.height !== h) {
       this.canvas.width = w; this.canvas.height = h;
       this._lpDirty = true;

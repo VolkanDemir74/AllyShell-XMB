@@ -10,7 +10,9 @@ export class AudioManager {
   constructor(manifest) {
     this.enabled = true;
     this.musicEnabled = true;
-    this.playInBackground = true;   // keep audio playing when app loses focus
+    this.selectionClick = true;
+    this.focusGain = 1;
+    this.fadeTargets = new Map();
     this.master = 1;                // 0..1 app-wide "System Volume" (on top of the two below)
     this.bufVol = 0.15;             // 0..1 "Buffering Sound Volume" (Sound Settings; 15 % by default)
     this.musicVol = 1;              // 0..1 "Music Volume"
@@ -28,6 +30,10 @@ export class AudioManager {
     this.buffers = {};
     this._loading = {};
     try { this.ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: "interactive" }); } catch (e) { this.ctx = null; }
+    if (this.ctx) {
+      this.output = this.ctx.createGain();
+      this.output.connect(this.ctx.destination);
+    }
     this._keepAlive(true);
     this._playCounts = new Map();
     // the startup sound first, then the cursor / enter / back sounds the
@@ -94,8 +100,8 @@ export class AudioManager {
   // The music channels are scaled by Music Volume x System Volume; sound effects
   // by Sound Effects Volume x System Volume. System Volume sits on top of both.
   _applyChannelVolumes() {
-    if (this.bg) this.bg.volume = this.bgVol * this.musicVol * this.master;
-    if (this.preview) this.preview.volume = this.previewVol * this.musicVol * this.master;
+    if (this.bg) this.setMediaVolume(this.bg, this.bgVol * this.musicVol * this.master);
+    if (this.preview) this.setMediaVolume(this.preview, this.previewVol * this.musicVol * this.master);
   }
   setMasterVolume(v) { this.master = Math.max(0, Math.min(1, v)); this._applyChannelVolumes(); this._bufLevel && this._bufLevel(0.1); }
   setMusicVolume(v) { this.musicVol = Math.max(0, Math.min(1, v)); this._applyChannelVolumes(); }
@@ -135,17 +141,20 @@ export class AudioManager {
 
   play(role, volume = 0.6) {
     if (!this.enabled || this._inGame || this.hold) return;
+    // Use the same click as navigation, including the active theme's cursor sound.
+    if (role === "enter" || role === "ok" || role === "options" || role === "back") {
+      if (!this.selectionClick) return;
+      role = "cursor_down";
+      volume = Math.min(volume, 0.5);
+    }
     const vol = Math.max(0, Math.min(1, volume * this.sfxVol * this.master));
-    // a theme's sound first; "ok" (a dialog accepted) is the Cross sound
-    // without one, and "options" (an option menu opening) is silent
-    const buf = (role === "coldboot" ? this.buffers.coldboot : (this.themeBuffers || {})[role] || this.buffers[role]) || (role === "ok" ? this.buffers.enter : null);
-    if (role === "options" && !buf) return;
+    const buf = role === "coldboot" ? this.buffers.coldboot : this.themeBuffers?.[role] || this.buffers[role];
     if (buf && this.ctx) {
       try {
         if (this.ctx.state !== "running") { this._trace(role, "menu", "WebAudio", false); return; }
         const src = this.ctx.createBufferSource(), g = this.ctx.createGain();
         src.buffer = buf; g.gain.value = vol;
-        src.connect(g).connect(this.ctx.destination);
+        src.connect(g).connect(this.output);
         src.start();
         this._trace(role, role === "coldboot" ? "intro" : "menu", "WebAudio", true);
         // (a handle: fadeOut(s) lowers it to nothing quickly, e.g. a skipped intro)
@@ -183,7 +192,7 @@ export class AudioManager {
       const base = Math.max(0, Math.min(1, volume * this.sfxVol * this.master));
       src.buffer = buf; g.gain.value = base;
       src.loop = true; src.loopStart = 5; src.loopEnd = Math.min(20, buf.duration);
-      src.connect(g).connect(this.ctx.destination);
+      src.connect(g).connect(this.output);
       const t0 = this.ctx.currentTime; src.start();
       this._trace("console_startup", "boot", "WebAudio", true);
       const ctx = this.ctx, self = this;
@@ -228,7 +237,7 @@ export class AudioManager {
   }
   // Buffering Sound: 5 s - 20 s of the startup sound, looping for as long as
   // it's on, at 15 % of full volume (the System Volume scales it); silent
-  // while a game runs (and in the background with Play Audio in Background off)
+  // while a game runs
   async setBuffering(on) {
     this._bufOn = !!on;
     if (!on) {
@@ -243,7 +252,7 @@ export class AudioManager {
     try {
       const src = this.ctx.createBufferSource(), g = this.ctx.createGain();
       src.buffer = buf; src.loop = true; src.loopStart = 5; src.loopEnd = Math.min(20, buf.duration);
-      g.gain.value = 0.0001; src.connect(g).connect(this.ctx.destination);
+      g.gain.value = 0.0001; src.connect(g).connect(this.output);
       src.start(0, 5);
       this._bufSrc = { src, g };
       this._bufLevel(1.5);
@@ -253,7 +262,7 @@ export class AudioManager {
   // the loop's level now (15 % x System Volume; 0 in a game / the background)
   _bufLevel(ramp = 0.4) {
     if (!this._bufSrc || !this.ctx) return;
-    const want = this._inGame || this._bufMuted ? 0.0001 : Math.max(0.0001, this.bufVol * this.master);
+    const want = this._inGame ? 0.0001 : Math.max(0.0001, this.bufVol * this.master);
     const g = this._bufSrc.g.gain, n = this.ctx.currentTime;
     g.cancelScheduledValues(n); g.setValueAtTime(g.value, n); g.linearRampToValueAtTime(want, n + ramp);
   }
@@ -275,7 +284,7 @@ export class AudioManager {
     if (!url || !this.musicEnabled) return;
     this.bgUrl = url;
     const a = new Audio(url);
-    a.loop = true; a.volume = volume * this.musicVol * this.master;
+    a.loop = true; this.setMediaVolume(a, volume * this.musicVol * this.master);
     // (a game's own music is playing: this waits until it stops, see stopPreview)
     if (!this.preview && !this.updating) a.play().catch(() => {});
     this.bg = a;
@@ -318,7 +327,7 @@ export class AudioManager {
     if (!this._queue || !this._queue.length || !this.musicEnabled || this._inGame) return;
     if (skips > this._queue.length) return; // every track failed: give up quietly
     const url = this._queue[this._qi];
-    const a = new Audio(url); a.volume = this.bgVol * this.musicVol * this.master; a.preload = "auto";
+    const a = new Audio(url); this.setMediaVolume(a, this.bgVol * this.musicVol * this.master); a.preload = "auto";
     let done = false;
     const next = (failed) => {
       if (done || this.bg !== a) return; done = true;
@@ -335,24 +344,29 @@ export class AudioManager {
     if (this.preview) return;
     if (!this.updating) a.play().catch(() => next(true));
   }
-  // "Play Audio in Background" = Off: pause the bg/preview channels when the app
-  // loses focus, and resume them when it returns.
-  suspendForBackground() {
-    if (this.playInBackground) return;
-    this._bufMuted = true; this._bufLevel();
-    this._bgSuspend = [];
-    for (const a of [this.bg, this.preview]) if (a && !a.paused) { a.pause(); this._bgSuspend.push(a); }
+  // Keep the focus fade independent of the user's volume and track fades.
+  mediaVolume(media) { return this.fadeTargets.get(media) ?? media.volume; }
+  setMediaVolume(media, volume) {
+    if (this.focusGain < 1) this.fadeTargets.set(media, volume);
+    media.volume = volume * this.focusGain;
   }
-  resumeFromBackground() {
-    if (this._inGame) return;          // a game is running: silent until the user is back
-    this._bufMuted = false; this._bufLevel();
-    for (const a of this._bgSuspend || []) {
-      if (!this.updating && (a === this.bg || a === this.preview)) a.play().catch(() => {});
+  fadeIn(players) {
+    cancelAnimationFrame(this.focusFrame);
+    for (const media of [this.bg, this.preview, ...players]) {
+      if (media && !this.fadeTargets.has(media)) this.fadeTargets.set(media, media.volume);
     }
-    this._bgSuspend = [];
+    const start = performance.now();
+    const step = () => {
+      const t = Math.min(1, (performance.now() - start) / 1100);
+      this.focusGain = t * t * (3 - 2 * t);
+      if (this.output) this.output.gain.value = this.focusGain;
+      for (const [media, volume] of this.fadeTargets) media.volume = volume * this.focusGain;
+      if (t < 1) this.focusFrame = requestAnimationFrame(step);
+      else this.fadeTargets.clear();
+    };
+    step();
   }
-  // A game was started: every sound stops (whatever Play Audio in Background
-  // says) until the user comes back to the app.
+
   enterGame() {
     this._inGame = true; this._bufLevel(); this._keepAlive(false);
     this._gameSuspend = [];
@@ -407,7 +421,7 @@ export class AudioManager {
     const start = (source, allowFallback) => {
       const prepared = this._preparedPreview?.url === source ? this._preparedPreview : null;
       const a = prepared?.audio || new Audio(source); if(prepared)this._preparedPreview=null;
-      a.loop = loop; a.volume = 0;
+      a.loop = loop; this.setMediaVolume(a, 0);
       a.onerror = () => {
         const mediaError = a.error ? `code=${a.error.code} message=${a.error.message || "unknown"}` : "unknown media error";
         musicLog("error", `Audio playback failed ${mediaError} networkState=${a.networkState} readyState=${a.readyState}`);
@@ -421,7 +435,7 @@ export class AudioManager {
         const fade = () => {
           if (this.preview !== a || a.paused) return;
           const progress = Math.min(1, (performance.now() - startedAt) / 500);
-          a.volume = targetVolume * progress;
+          this.setMediaVolume(a, targetVolume * progress);
           if (progress < 1) requestAnimationFrame(fade);
         };
         fade();
@@ -439,11 +453,11 @@ export class AudioManager {
       if (immediate) { current.pause(); this.preview = null; }
       else {
         const started = performance.now();
-        const initial = current.volume;
+        const initial = this.mediaVolume(current);
         this._previewFadeTimer = setInterval(() => {
           if (this.preview !== current || current.paused) { clearInterval(this._previewFadeTimer); this._previewFadeTimer = null; return; }
           const progress = Math.min(1, (performance.now() - started) / 300);
-          current.volume = initial * (1 - progress);
+          this.setMediaVolume(current, initial * (1 - progress));
           if (progress >= 1) { clearInterval(this._previewFadeTimer); this._previewFadeTimer = null; current.pause(); this.preview = null; }
         }, 25);
       }

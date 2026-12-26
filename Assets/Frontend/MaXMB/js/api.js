@@ -115,7 +115,7 @@ const nid = (p) => `${p}${Date.now()}_${idc++}`;
 
 // A native file / folder picker is open: the controller drives the real mouse
 // there (Rust side), so the XMB itself ignores all input until it closes.
-const PICKERS = new Set(["pick_folder", "pick_font", "pick_file"]);
+const PICKERS = new Set(["pick_folder", "pick_font", "pick_file", "import_p3t"]);
 export async function call(cmd, args = {}) {
   if (IN_ALLYSHELL && ["shortcut_preview", "shortcut_import"].includes(cmd))
     return H.invoke(cmd, args, 0);
@@ -125,14 +125,14 @@ export async function call(cmd, args = {}) {
     return H.invoke(cmd, args, cmd === "update_install" ? 0 : 16000);
   if (IN_ALLYSHELL && PICKERS.has(cmd)) {
     Input.picking = (Input.picking || 0) + 1; document.body.classList.add("picking");
-    try { return await H.invoke(cmd, args); }
+    try { return await H.invoke(cmd, args, cmd === "import_p3t" ? 0 : undefined); }
     finally { document.body.classList.remove("picking"); try { window.focus(); } catch (e) {} setTimeout(() => { Input.picking = Math.max(0, (Input.picking || 1) - 1); }, 250); }
   }
   if (IN_ALLYSHELL && new Set(["app_info", "log_write", "page_alive", "set_autostart", "set_fullscreen", "quit_app", "get_settings", "save_settings",
     "battery_status", "steam_microtrailer", "steam_preview_search", "missing_games_list", "game_exe_relink", "missing_game_remove",
-    "youtube_open", "youtube_search", "open_game_import",
+    "youtube_open", "youtube_search", "open_game_import", "open_themes_folder", "themes_p3t", "open_p3t_assets",
     "list_users", "save_user", "set_active_user", "scan_library", "launch_game", "game_scrape", "game_art_steam", "scrape_job_start", "scrape_job_status", "scrape_job_cancel", "game_media_set", "game_art_search", "game_art_apply", "game_flag_set", "game_art_reset", "game_music_search", "game_music_resolve", "game_music_set", "game_music_remove", "music_scrape_start", "game_music_reset", "gamepads_list", "gamepad_select", "steamgriddb_test", "rawg_test", "menu_items_list", "menu_item_save", "menu_item_move", "menu_item_delete", "menu_item_launch", "system_action", "open_web_app", "show_touch_keyboard", "pick_file", "pick_folder", "content_writable"]).has(cmd)) {
-    const timeout = ["steam_microtrailer", "steam_preview_search"].includes(cmd) ? 30000 :
+    const timeout = ["steam_microtrailer", "steam_preview_search", "themes_p3t"].includes(cmd) ? 30000 :
       ["game_music_search", "game_music_resolve"].includes(cmd) ? 90000 : undefined;
     return H.invoke(cmd, args, timeout).catch((e) => { logLine("warn", `${cmd} failed:`, e); throw e; });
   }

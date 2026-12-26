@@ -46,7 +46,7 @@ export class MusicPlayer {
     this.audioEl.addEventListener("error", () => this._onAudioError());
     this.shuffle = false; this.repeat = "off";
     this.volLevel = 5;                     // 1..9, 5 = "Normal"
-    this.audioEl.volume = volGain(this.volLevel);
+    this.sfx.setMediaVolume(this.audioEl, volGain(this.volLevel));
     this.volOpen = false;
     // control grid (row, col). Row0: header actions, Row1: transport, Row2: modes.
     // `hint` = the physical-button glyph shown next to the hovered name AND the
@@ -119,7 +119,7 @@ export class MusicPlayer {
     // straight away instead of hitting the native error → decode round-trip.
     const pre = this.opts.decodedFor && this.opts.decodedFor(t);
     if (pre) this._decodeTried = true;
-    this.audioEl.src = this.resolve(pre ? { path: pre } : t); this.audioEl.volume = volGain(this.volLevel);
+    this.audioEl.src = this.resolve(pre ? { path: pre } : t); this.sfx.setMediaVolume(this.audioEl, volGain(this.volLevel));
     if (autoplay && !this._closed) this.audioEl.play().catch(() => {});
     this._render();
     try { const url = await call("music_cover", { path: t.path });
@@ -141,7 +141,7 @@ export class MusicPlayer {
         if (wav && !this._closed && this.tracks[this.idx] === t) {
           this._decoding = false;
           this.audioEl.src = this.resolve({ path: wav });
-          this.audioEl.volume = volGain(this.volLevel);
+          this.sfx.setMediaVolume(this.audioEl, volGain(this.volLevel));
           if (this._wantPlay && !this._closed) this.audioEl.play().catch(() => {});
           return;
         }
@@ -323,7 +323,7 @@ export class MusicPlayer {
   _closeVol() { this.volOpen = false; this._applyToggles(); }
   _setVol(d) {
     this.volLevel = Math.max(1, Math.min(VOL_STEPS, this.volLevel + d));   // lowest: -4 (one bean left)
-    this.audioEl.volume = volGain(this.volLevel);
+    this.sfx.setMediaVolume(this.audioEl, volGain(this.volLevel));
     this.sfx.play(d > 0 ? "cursor_down" : "cursor_up", 0.4); this._renderVol();
   }
   // run an action by id (used by focus-enter, direct click, and physical buttons)

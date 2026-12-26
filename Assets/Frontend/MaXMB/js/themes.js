@@ -167,6 +167,7 @@ export const THEME_PARTS = [
 // Your own Theme Settings that can stay on with a theme ("Custom Settings" in
 // its menu). They start off, so the theme looks as it was made.
 export const THEME_OPTS = [
+  ["iconColor", "Tint Theme Icons", "On: apply your Icon Color to the silhouettes. Off: keep the original colors and details of the theme icons."],
   ["iconStyle", "Icon Style", "On: your Icon Style's shading is drawn on the theme's icons. Off: they're shown flat, as they are in the theme."],
   ["waves", "Waves", "On: your waves are drawn over the theme. Off: no waves while this theme is on."],
   ["sparkles", "Sparkles", "On: your sparkles are drawn over the theme. Off: no sparkles while this theme is on."],

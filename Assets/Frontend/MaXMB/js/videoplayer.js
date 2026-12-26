@@ -150,7 +150,7 @@ export class VideoPlayer {
     v.addEventListener("pause", () => { this._renderStatus(); this._renderRates(); });
     v.addEventListener("ended", () => this._ended());
     v.addEventListener("error", () => this._onError());
-    v.volume = volGain(this.volLevel);
+    this.sfx.setMediaVolume(v, volGain(this.volLevel));
     // live bitrates (Chromium's decoded-byte counters), once a second while playing
     this._rateT = setInterval(() => this._sampleRates(), 1000);
     this._nodes = [...this.el.querySelectorAll(".mp2-btn")];
@@ -779,7 +779,7 @@ export class VideoPlayer {
     if (this.volOpen) {
       if (a === "left" || a === "right") {
         this.volLevel = Math.max(1, Math.min(VOL_STEPS, this.volLevel + (a === "right" ? 1 : -1)));
-        this.video.volume = volGain(this.volLevel); this.sfx.play(a === "right" ? "cursor_down" : "cursor_up", 0.4); this._renderVol();
+        this.sfx.setMediaVolume(this.video, volGain(this.volLevel)); this.sfx.play(a === "right" ? "cursor_down" : "cursor_up", 0.4); this._renderVol();
       } else if (a === "enter" || a === "back") { this.volOpen = false; this._applyToggles(); this.sfx.play(a === "back" ? "back" : "enter", 0.4); }
       else if (a === "options") { this.clusterOn = !this.clusterOn; this._applyToggles(); }
       return;

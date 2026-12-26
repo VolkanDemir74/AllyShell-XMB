@@ -13,6 +13,7 @@ import { Wave } from "./sim.js";
 import { cachedWarmRope } from "./wavecache.js";
 import { ParticleSystem } from "./particles.js";
 import { Renderer } from "./renderer.js";
+import { waveSize } from "../wave-quality.js";
 import { REAL_WAVE_DEFAULTS, COMPLEX_EXTRA_DEFAULTS, REAL_PARTICLE_DEFAULTS, resolveBackgroundGradient, introBg, screenCovered } from "../wavegl.js";
 
 export const ORIGINAL_SHARED = new Set([
@@ -32,7 +33,8 @@ const ratio = (v, d) => (d ? (Number.isFinite(+v) ? +v : d) / d : 1);
 const START_LIMIT = 15000, STALL_MS = 2500, SLOW_MS = 120, WATCH_MS = 6000, MIN_FPS = 10;
 
 export class OriginalWave {
-  constructor(canvas) {
+  constructor(canvas, quality) {
+    this.quality = quality;
     this.canvas = canvas;
     this.settings = { ...D };
     this.particleSettings = { ...PD };
@@ -85,25 +87,22 @@ export class OriginalWave {
       if (this.running) { this._prev = performance.now(); requestAnimationFrame(this._loop); }
     }).catch((e) => { clearTimeout(this._startT); this.failed = true; this.ok = false; console.error("Original wave unavailable:", e && e.message); throw e; });
   }
+  setQuality(quality) {
+    this.quality = quality;
+    this._lpDirty = true;
+    this._resize();
+  }
   _resize() {
-    const rs = window.__xmbRenderScale || 0;
-    const dpr = rs ? (window.devicePixelRatio || 1) * rs : Math.min(window.devicePixelRatio || 1, 2);
-    // (never more lines than the display buffer's, at most the console's 1080:
-    // the picture is stretched to the window either way, so a bigger canvas
-    // (a high-DPI screen, a 4K resolution) only cost drawing and copying time)
-    const w0 = window.innerWidth * dpr, h0 = window.innerHeight * dpr, k = Math.min(1, 1080 / Math.max(1, h0));
-    const w = Math.max(1, Math.floor(w0 * k)), h = Math.max(1, Math.floor(h0 * k));
+    const { w, h } = waveSize(this.quality);
     if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; this._lpDirty = true; }
     this._applySize();
   }
-  // The display buffer: the console's 1080 lines, or the system's own
-  // resolution when it's lower (Display Settings > Resolution, never under
-  // 540), always 16:9 like the console's picture
+  // Keep the original scene projection at 16:9.
   _applySize() {
     if (!this.r || !this.r.ready) return;
-    const base = Math.min(1080, Math.max(540, this.canvas.height || 1080));
+    const base = Math.max(540, this.canvas.height || 1080);
     const h = Math.round(base / 2) * 2, w = Math.round(h * 16 / 9 / 2) * 2;
-    try { this.r.setSize(w, h); } catch (e) { this._giveUp(e); }
+    try { this.r.setSize(w, h, this.quality.samples); } catch (e) { this._giveUp(e); }
   }
   // ---- theme controls (the same as linkev's RealWave)
   setBaseColor(rgb, isAuto) { this.autoColor = isAuto !== false; if (rgb) { this.settings.colorR = rgb.r; this.settings.colorG = rgb.g; this.settings.colorB = rgb.b; } }

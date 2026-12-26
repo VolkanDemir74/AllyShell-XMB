@@ -54,6 +54,27 @@ export class ThemeBackground {
       el.appendChild(still);
     }
     el.classList.add("show");
+    if (still && !theme.scene && theme.backgrounds?.length > 1) {
+      let index = 0;
+      const timer = setInterval(() => {
+        if (document.hidden || !document.hasFocus() || !still) return;
+        index = (index + 1) % theme.backgrounds.length;
+        const next = new Image();
+        next.className = "p3t-still hid";
+        const url = assetUrl(theme.backgrounds[index]);
+        readableFrom(next, url);
+        next.onload = () => {
+          if (this.key !== key || !still.isConnected) return;
+          const previous = still;
+          el.appendChild(next);
+          still = next;
+          requestAnimationFrame(() => requestAnimationFrame(() => next.classList.remove("hid")));
+          setTimeout(() => previous.remove(), 700);
+        };
+        next.src = url;
+      }, 15000);
+      this._stop = () => clearInterval(timer);
+    }
     if (!theme.scene) return;
     const canvas = document.createElement("canvas");
     canvas.className = "p3t-canvas";

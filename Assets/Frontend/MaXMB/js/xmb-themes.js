@@ -3,7 +3,7 @@ import { MONTH_COLORS } from "./wave.js";
 import { P3T_FOLDER_PICS, THEME_OPTS, THEME_PARTS, activeThemes, setActiveThemes, setThemeFolders, sysUrl, themeIcon, themeOpt } from "./themes.js";
 import { ICON_AUTO_RGB, __set_PLAYER_OWN, applyIconColorVar, forgetFolderFits } from "./xmb-shared.js";
 import { ThemeBackground } from "./p3tbg.js";
-import { assetUrl, call } from "./api.js";
+import { IN_ALLYSHELL, assetUrl, call } from "./api.js";
 import { cachedShade, colorKey, dropThemeShades, loadIconImage, loadedIcon, shadeIcon } from "./iconshade.js";
 import { colorHex, holdAccel, parseColor } from "./ui.js";
 
@@ -282,8 +282,8 @@ export const ThemeMethods = {
       if (!th) return null;
       // (a Custom Theme's icons are part of it: always shown as it was made)
       const opts = kind === "custom" ? { iconStyle: true, waves: true, sparkles: true, background: true, overlay: true } : this._themeOpts(th.key);
-      // (Icons > Icon Color: every theme's icons in your Icon Color Pick, or in their own colours)
-      opts.iconColor = t.iconColorAll !== false;
+      // A P3T icon is a full-color image. Masking it loses all detail inside its outline.
+      opts.iconColor = t.iconColorAll !== false && (kind !== "p3t" || opts.iconColor);
       // (Transparency is an Icon Set's own option, Off to begin with; a PS3
       // theme's and a Custom Theme's icons stay see-through like the system's)
       if (kind !== "icon") opts.iconAlpha = true;
@@ -454,7 +454,14 @@ export const ThemeMethods = {
     }));
     if (kind === "custom") out.unshift({ kind: "action", act: "theme_custom_create", title: "Create Custom Theme", icon: SI,
       sub: "Save your current Theme settings as a full custom theme." });
-    if (!list.length) out.push({ kind: "ph", title: { p3t: "No PS3 Themes", icon: "No Icon Sets", custom: "No Custom Themes", sound: "No Sound Effect Sets" }[kind], icon: SI,
+    if (kind === "p3t" && IN_ALLYSHELL) {
+      out.unshift({ kind: "action", act: "import_p3t", title: "Import PS3 Themes", icon: SI,
+        sub: "Choose one or more .p3t files. Select a theme below to use it." });
+      out.unshift({ kind: "action", act: "no_p3t", title: "No Theme", icon: SI,
+        sub: cur ? "Turn off the PS3 theme and restore your own appearance settings." : "In use." });
+      out.push({ kind: "action", act: "open_themes_folder", title: list.length ? "Open Themes Folder" : "No PS3 Themes", icon: SI,
+        sub: "Open the Themes folder in File Explorer to add PS3 theme files (.p3t)." });
+    } else if (!list.length) out.push({ kind: "ph", title: { p3t: "No PS3 Themes", icon: "No Icon Sets", custom: "No Custom Themes", sound: "No Sound Effect Sets" }[kind], icon: SI,
       sub: { p3t: "Put PS3 theme files (.p3t) in the content\\Themes folder.",
         icon: "Put a folder of icons in the Icon folder, named like the system's icons (icon_game.png...), with a .json file giving the theme's name.",
         custom: "Put custom themes (.zip) in the content\\Themes folder.",
@@ -463,6 +470,25 @@ export const ThemeMethods = {
     return out;
   },
   _p3tThemeItems() { return this._themeListItems("p3t"); },
+  async _importP3t() {
+    const level = this._level();
+    await this._runLocked("import_p3t", "Importing PS3 themes...", async () => {
+      try {
+        await this._themesLoading;
+        const result = await call("import_p3t");
+        if (!result) return;
+        (this._themeLists ||= {}).p3t = result.themes;
+        if (this._level() !== level) return;
+        const first = result.themes.findIndex(t => t.key === result.imported[0]);
+        // No Theme and Import PS3 Themes precede the installed themes.
+        if (first >= 0) level.sel = first + 2;
+        this._rebuildLevel(this._p3tThemeItems);
+        const message = `İçe aktarılan tema sayısı: ${result.imported.length}`;
+        if (result.errors.length) this._shotFeedback(`${message}. Okunamadı: ${result.errors.join(", ")}`, "error");
+        else this._shotFeedback(message);
+      } catch (e) { this._shotFeedback(String(e), "error"); }
+    });
+  },
   _iconThemeItems() { return this._themeListItems("icon"); },
   _customThemeItems() { return this._themeListItems("custom"); },
   _soundThemeItems() { return this._themeListItems("sound"); },
@@ -502,7 +528,9 @@ export const ThemeMethods = {
     items.push({ kind: "drill", title: "Custom Settings", icon: SI, sub: "Which of your own Theme Settings stay on with this theme, each On or Off.",
       // (an Icon Theme only changes icons: just the icon settings)
       childrenFn: () => THEME_OPTS.filter(([k]) => k !== "iconAlpha").map(setting) });
-    if (kind === "p3t") items.push({ kind: "action", act: `theme_extract::${key}`, title: "Extract Theme", icon: SI,
+    if (kind === "p3t" && IN_ALLYSHELL) items.push({ kind: "action", act: "open_p3t_assets", key, title: "Open Extracted Images", icon: SI,
+      sub: `${Object.keys(t.icons).length} icons, ${t.backgrounds.length} backgrounds` });
+    else if (kind === "p3t") items.push({ kind: "action", act: `theme_extract::${key}`, title: "Extract Theme", icon: SI,
       sub: "Put everything this theme has (icons, background, preview, sounds, mouse pointers, notification box, animated scene and its textures) in a folder with its name, in the Themes Extracted folder." });
     return items;
   },

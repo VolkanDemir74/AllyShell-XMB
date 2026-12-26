@@ -1283,6 +1283,17 @@ export class Xmb {
     if (act && act.startsWith("bgpl_new::")) return this._bgPlaylistNew(act.slice(10));
     if (act && act.startsWith("bgpl_edit::")) { const [w, i] = act.slice(11).split("::"); return this._bgPlaylistEdit(w, parseInt(i, 10)); }
     if (act && act.startsWith("bgpl_del::")) { const [w, i] = act.slice(10).split("::"); return this._bgPlaylistDelete(w, parseInt(i, 10)); }
+    if (act === "no_p3t") {
+      const current = this.user?.theme?.p3tTheme;
+      if (current) return this._themeUse("p3t", current);
+      return;
+    }
+    if (act === "import_p3t") return this._importP3t();
+    if (act === "open_p3t_assets") return call(act, { key: it.key }).catch(e => this._shotFeedback(String(e), "error"));
+    if (act === "open_themes_folder") {
+      this.audio.play("enter", 0.6);
+      return call(act).catch(e => this._shotFeedback(`Themes klasörü açılamadı. ${e}`, "error"));
+    }
     if (act === "theme_custom_create") return this._createCustomTheme();
     if (act && act.startsWith("theme_extract::")) return this._extractTheme(act.slice("theme_extract::".length));
     if (act && act.startsWith("theme_delete::")) return this._deleteCustomTheme(act.slice("theme_delete::".length));

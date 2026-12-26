@@ -29,6 +29,8 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
     private readonly string _profilePath = Path.Combine(AllyShellPaths.Root, "frontend-profile.json");
     private readonly string _settingsPath = Path.Combine(AllyShellPaths.Root, "frontend-settings.json");
     private readonly ConcurrentDictionary<string, string> _assets = new(StringComparer.OrdinalIgnoreCase);
+    private P3tLibrary? _ps3Themes;
+    private P3tLibrary Ps3Themes => _ps3Themes ??= new P3tLibrary(AssetUri);
     private sealed record OnlineStream(Uri Url, Dictionary<string,string> Headers, string ContentType, string Format, DateTimeOffset ExpiresAt, string MediaId);
     private sealed record ResolvedAudio(bool ok, string url, string mediaId, string format, string contentType, DateTimeOffset expiresAt);
     private readonly ConcurrentDictionary<string, OnlineStream> _onlineStreams = new(StringComparer.OrdinalIgnoreCase);
@@ -167,7 +169,8 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
             id = request["id"]?.GetValue<string>();
             var command = request["command"]?.GetValue<string>()
                 ?? throw new InvalidDataException("Missing command.");
-            if ((command == "steam_home" || command.StartsWith("update_", StringComparison.Ordinal) || command.StartsWith("shortcut_", StringComparison.Ordinal)) &&
+            if ((command is "steam_home" or "themes_p3t" or "import_p3t" or "open_themes_folder" or "open_p3t_assets" ||
+                command.StartsWith("update_", StringComparison.Ordinal) || command.StartsWith("shortcut_", StringComparison.Ordinal)) &&
                 new Uri(e.Source).GetLeftPart(UriPartial.Path) != "https://allyshell.local/index.html")
                 throw new UnauthorizedAccessException();
             var result = await DispatchAsync(command, request["args"] as JsonObject ?? new JsonObject());
@@ -221,6 +224,26 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
                 return await SteamMicrotrailers.SearchAsync(args["term"]?.GetValue<string>() ?? "", CancellationToken.None);
             case "content_writable":
                 return new { ok = true, dir = Path.GetDirectoryName(_profilePath) };
+            case "themes_p3t":
+                var library = Ps3Themes;
+                return await Task.Run(() => library.Scan());
+            case "import_p3t":
+                var picker = new OpenFileDialog
+                {
+                    Title = "PS3 temalarını içe aktar", Filter = "PS3 Themes (*.p3t)|*.p3t",
+                    Multiselect = true, CheckFileExists = true
+                };
+                if (picker.ShowDialog(window) != true) return null;
+                var files = picker.FileNames;
+                var themes = Ps3Themes;
+                return await Task.Run(() => themes.Scan(files));
+            case "open_p3t_assets":
+                Ps3Themes.OpenAssets(args["key"]?.GetValue<string>());
+                return null;
+            case "open_themes_folder":
+                var themesFolder = Directory.CreateDirectory(AllyShellPaths.Themes);
+                Process.Start(new ProcessStartInfo(themesFolder.FullName) { UseShellExecute = true })?.Dispose();
+                return null;
             case "get_settings":
                 return await LoadFrontendSettingsAsync();
             case "save_settings":
@@ -584,7 +607,7 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         folder = game.InstallDirectory,
         title = game.Name,
         created = Directory.Exists(game.InstallDirectory) ? Directory.GetCreationTime(game.InstallDirectory).ToString("yyyy-MM-dd HH:mm") : "",
-        size = "", version = "", starts = "", isDisc = false, console = "PC", titleId = "",
+        size = "", version = "", starts = "", isDisc = false, console = GamePlatform(entry), titleId = "",
         launch = $"steam://rungameid/{game.AppId}",
         steamAppId = game.AppId,
         args = Array.Empty<string>(),
@@ -604,7 +627,7 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
             {
                 id = "manual-" + entry.Id, libraryId = entry.Id, folder = entry.Id, title = entry.Name,
                 created = "", size = "", version = "", starts = "", isDisc = false,
-                console = entry.Platform ?? "PC", titleId = "", launch = entry.Target,
+                console = GamePlatform(entry), titleId = "", launch = entry.Target,
                 shellActivation = entry.UsesShellActivation(),
                 steamAppId = entry.SteamAppId, args = SplitArguments(entry.Arguments),
                 icon = ShortcutIcon(entry), background = ArtworkUri(entry.Artwork.Hero.Path),
@@ -616,6 +639,7 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         return discovered.Concat(manual).ToArray();
     }
 
+    private static string GamePlatform(LibraryEntry? entry) => entry?.Platform?.Trim() is { Length: > 0 } platform ? platform : "PC";
     private static bool IsGameCategory(string? category) => string.Equals(category, "game", StringComparison.OrdinalIgnoreCase) || string.Equals(category, "games", StringComparison.OrdinalIgnoreCase);
     private static string[] SplitArguments(string? arguments) => string.IsNullOrWhiteSpace(arguments) ? [] : [arguments];
     private static string ArtworkStamp(LibraryEntry entry) => string.Join('|', new[] { entry.Artwork.Icon.Path, entry.Artwork.Cover.Path, entry.Artwork.Hero.Path, entry.Artwork.Logo.Path }.Select(p => p is not null && File.Exists(p) ? File.GetLastWriteTimeUtc(p).Ticks.ToString() : ""));
@@ -706,6 +730,7 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
             saved.Description = item.Description;
             saved.Kind = item.Kind;
             saved.Category = item.Category;
+            saved.Platform = item.Platform;
             saved.Source = item.Source;
             saved.Target = item.Target;
             saved.Arguments = item.Arguments;

@@ -10,7 +10,6 @@ import { parseProgram, transpile, postParticleVP, postParticleFP } from "./rsx.j
 import { decodeDds, decodeTga } from "./formats.js";
 import { mul, projection, view } from "./sim.js";
 
-export const RES_W = 1920, RES_H = 1080;
 const F = Math.fround;
 
 // ------------------------------------------------------------------ GLSL
@@ -460,7 +459,7 @@ vec4 S_TexSamp(vec2 uv) {
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
     gl.bindVertexArray(null);
 
-    this.setSize(RES_W, RES_H);
+    // OriginalWave allocates the display buffers at the selected quality before the first frame.
     this.glsrc = this.surface(128, 540, true);
     this.acc = this.surface(128, 64, true);
     this.lvl = []; this.hb = []; this.vb = [];
@@ -474,13 +473,39 @@ vec4 S_TexSamp(vec2 uv) {
   // The display buffer's size (the console's 1920 x 1080 by default; smaller on
   // a small window or a graphics card that can't keep up: original.js). The
   // RSX shaders work in the buffer's own pixels, so only the buffers change.
-  setSize(w, h) {
-    if (this.wave && this.W === w && this.H === h) return;
+  setSize(w, h, maxSamples) {
+    if (this.wave && this.W === w && this.H === h && this.maxSamples === maxSamples) return;
     const gl = this.gl;
     for (const t of [this.wave, this.main]) if (t) { gl.deleteFramebuffer(t.fbo); gl.deleteTexture(t.tex); }
-    this.W = w; this.H = h;
+    if (this.waveAA) {
+      gl.deleteFramebuffer(this.waveAA.fbo);
+      gl.deleteRenderbuffer(this.waveAA.buffer);
+      this.waveAA = null;
+    }
+    this.W = w; this.H = h; this.maxSamples = maxSamples;
     this.wave = this.surface(w, h, false);
     this.main = this.surface(w, h, false, true);
+    // Only the ribbon geometry needs multisampling. Keep the background,
+    // particles and post-processing passes at their normal sample count.
+    if (!maxSamples) return;
+    const counts = gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA8, gl.SAMPLES);
+    const samples = counts?.find(n => n > 1 && n <= maxSamples);
+    if (!samples) return;
+    const fbo = gl.createFramebuffer(), buffer = gl.createRenderbuffer();
+    if (fbo && buffer) {
+      gl.bindRenderbuffer(gl.RENDERBUFFER, buffer);
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.RGBA8, w, h);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, buffer);
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE)
+        this.waveAA = { fbo, buffer, w, h };
+      gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.main.fbo);
+    }
+    if (!this.waveAA) {
+      gl.deleteFramebuffer(fbo);
+      gl.deleteRenderbuffer(buffer);
+    }
   }
   buildHdrTables(Ein, Win, Tin) {   // 0x71794
     const gl = this.gl, E = F(Ein), W = F(Win), T = F(Tin), wsr = F(1 / F(W * W));
@@ -586,9 +611,10 @@ vec4 S_TexSamp(vec2 uv) {
   }
   passWave(p, wave, look) {
     const gl = this.gl;
-    this.target(this.wave);
+    const visible = look.waves && Math.round(p.P("LINE1.STATE")) !== 0 && Math.round(p.P("LINE1.SHADER")) === 1;
+    this.target(visible && this.waveAA ? this.waveAA : this.wave);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-    if (!look.waves || Math.round(p.P("LINE1.STATE")) === 0 || Math.round(p.P("LINE1.SHADER")) !== 1) return;
+    if (!visible) return;
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
     gl.colorMask(true, true, false, false);
     const u = this.progWave;
@@ -608,6 +634,10 @@ vec4 S_TexSamp(vec2 uv) {
     gl.drawElements(gl.TRIANGLES, 127 * 127 * 6, gl.UNSIGNED_SHORT, 0);
     gl.colorMask(true, true, true, true);
     gl.disable(gl.BLEND);
+    if (this.waveAA) {
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.wave.fbo);
+      gl.blitFramebuffer(0, 0, this.W, this.H, 0, 0, this.W, this.H, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    }
   }
   // look.bgLevel: the background's brightness (0: black, for a picture behind); look.waveRgb:
   // the wave's colour instead of BACKGROUND 3 / 4 (null: the file's)

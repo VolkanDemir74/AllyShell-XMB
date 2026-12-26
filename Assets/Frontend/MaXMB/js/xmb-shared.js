@@ -164,6 +164,7 @@ export const MEDIA_MODES = {
   ],
   game: [
     { id: "all", label: "All" },
+    { id: "platform", label: "By Platform" },
     { id: "format", label: "By Format" },
     { id: "album", label: "By Album" },
   ],
@@ -334,6 +335,7 @@ export const SQUARE_LOOKS = [
   ["Blue", "#0837a6", [0, 6, 74], [50, 78, 179], "#6f87d9", "#cdd8ff", 97, 0.65],
   ["Royal Blue", "#2a3cc0", [28, 44, 148], [50, 84, 238], "#6d8cfd", "#c4d0ff", 97, 0.8],
   ["Purple", "#8d359b", [57, 0, 73], [155, 22, 159], "#c560d0", "#f0c8f4", 97, 0.65],
+  ["Midnight Purple", "#62276d", [98, 39, 109], [3, 1, 5], "#d782c9", "#ffe3fa", 94, 2.1, 0.65],
   ["Silver", "#b8bfca", [104, 104, 104], [152, 152, 152], "#b2b2b2", "#eeeeee", 97, 0.65],
   ["Black", "#101010", [24, 24, 24], [0, 0, 0], "#676767", "#d8d8d8", 270, 2, 0.35],
 ].map(([name, hex, top, bot, wave, dot, angle = 97, curve = 0.6, span = 1]) => ({
@@ -585,7 +587,7 @@ export function iconHTML(name, extra = "") {
     if (c && s) return `<span class="sysicon${so} ${extra}" data-sys="${name}" data-tsrc="${u}" data-tkey="${k}" style="${maskUrl(u)}"></span>`;
     if (c) return `<span class="sysicon custmask cust-flat${so} ${extra}" style="${maskUrl(u)}"></span>`;
     if (s) return `<span class="sysicon themeown${so} ${extra}" data-sys="${name}" data-tsrc="${u}" data-tkey="${k}" data-own="1" style="${maskUrl(u)};--tsrc:url('${u}')"></span>`;
-    return `<img class="sysicon customicon${so} ${extra}" src="${u}" alt="">`;
+    return `<img class="sysicon customicon${t.key.startsWith("p3t:") ? " p3t-icon" : ""}${so} ${extra}" src="${u}" alt="">`;
   }
   return `<span class="sysicon ${extra}" data-sys="${name}" style="${mask(name)}"></span>`;
 }

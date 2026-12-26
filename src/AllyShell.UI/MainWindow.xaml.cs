@@ -22,7 +22,40 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         Loaded += OnLoaded;
-        Deactivated += (_, _) => _padPresses.Clear();
+        Activated += (_, _) => UpdateWindowAudio(true);
+        Deactivated += (_, _) => { _padPresses.Clear(); UpdateWindowAudio(false); };
+        StateChanged += (_, _) => UpdateWindowAudio(IsActive);
+        IsVisibleChanged += (_, _) => UpdateWindowAudio(IsActive);
+    }
+
+    private bool _audioActive;
+    private int _audioRevision;
+
+    private void UpdateWindowAudio(bool activated)
+    {
+        var active = activated && IsVisible && WindowState != WindowState.Minimized;
+        if (active == _audioActive) return;
+        _audioActive = active;
+        var revision = ++_audioRevision;
+        if (XmbWebView.CoreWebView2 is { } menu) _ = SetViewAudioAsync(menu, revision);
+        if (_youtube?.CoreWebView2 is { } video) _ = SetViewAudioAsync(video, revision);
+    }
+
+    private async Task SetViewAudioAsync(CoreWebView2 view, int revision)
+    {
+        try
+        {
+            if (!_audioActive) { view.IsMuted = true; return; }
+            // Start at zero before releasing the native mute. Another switch can
+            // occur while the web process is handling the script.
+            await view.ExecuteScriptAsync("window.__allyFadeIn?.()");
+            if (revision == _audioRevision && _audioActive)
+                view.IsMuted = _youtubeSearching && view == _youtube?.CoreWebView2;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            Debug.WriteLine(ex);
+        }
     }
 
     private void StartController()
@@ -118,6 +151,7 @@ public partial class MainWindow : Window
             var environmentOptions = new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required");
             var environment = await CoreWebView2Environment.CreateAsync(null, profile, environmentOptions);
             await XmbWebView.EnsureCoreWebView2Async(environment);
+            XmbWebView.CoreWebView2.IsMuted = !_audioActive;
             // Frontend modules are deployed in-place. Clear only HTTP/module
             // caches so an older JS graph cannot survive a new AllyShell build;
             // localStorage, cookies and user data remain untouched.
@@ -157,7 +191,7 @@ public partial class MainWindow : Window
                         _ => "application/octet-stream"
                     };
                     args.Response = XmbWebView.CoreWebView2.Environment.CreateWebResourceResponse(
-                        stream, 200, "OK", $"Content-Type: {type}\r\nCache-Control: private, max-age=300");
+                        stream, 200, "OK", $"Content-Type: {type}\r\nCache-Control: private, max-age=300\r\nAccess-Control-Allow-Origin: https://allyshell.local");
                 }
                 else
                 {

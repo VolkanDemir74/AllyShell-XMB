@@ -16,6 +16,7 @@ namespace AllyShell.UI;
 public partial class MainWindow
 {
     private Forms.NotifyIcon? _tray;
+    private TrayNotice? _trayNotice;
     private GameImportWindow? _gameImport;
     private bool _gamesChanged;
 
@@ -94,6 +95,12 @@ public partial class MainWindow
             if (WindowState == WindowState.Minimized && !_externalInputSuspended) HideShell();
         };
         if (!_inTray) Show();
+        else
+        {
+            _trayNotice = new TrayNotice(_tray.Icon!, _guideShell, ShowShell);
+            _trayNotice.Closed += (_, _) => _trayNotice = null;
+            _trayNotice.Show();
+        }
     }
 
     private void ShowShellFromGuide()
@@ -107,6 +114,7 @@ public partial class MainWindow
     internal void ShowShell()
     {
         if (AllowExit || !IsEnabled) return;
+        _trayNotice?.Close();
         if (_externalInputSuspended)
         {
             _webBridge?.ReturnFromProgram();
@@ -232,6 +240,7 @@ public partial class MainWindow
     private void DisposeTray()
     {
         AllowExit = true;
+        _trayNotice?.Close();
         StopArmouryButtons();
         if (_tray == null) return;
         _tray.Visible = false;
