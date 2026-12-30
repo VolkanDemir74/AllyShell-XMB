@@ -488,7 +488,7 @@ window.addEventListener("blur", resetPadInput);
 // After a game the backend asks whether the page is still running: it answers
 // at once (one that doesn't answer has stopped during the game and is made
 // anew, see focus.rs)
-listen("game-window-ready", () => xmb._clearLaunchHint());
+listen("game-window-ready", () => xmb._clearLaunchScreen());
 listen("game-exited", () => { xmb._activeGameId = null; xmb.restoreGameMode(); call("page_alive").catch(() => {}); });
 listen("app-shutdown", () => {
   document.body.classList.add("in-game");

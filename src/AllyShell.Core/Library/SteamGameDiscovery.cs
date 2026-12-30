@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 namespace AllyShell.Core.Library;
-public sealed record SteamGame(string AppId, string Name, string InstallDirectory, string? CoverPath = null, string? BackgroundPath = null);
+public sealed record SteamGame(string AppId, string Name, string InstallDirectory, string? CoverPath = null, string? BackgroundPath = null, string? LogoPath = null);
 public static class SteamGameDiscovery
 {
     public static IEnumerable<SteamGame> Discover()
@@ -49,7 +49,7 @@ public static class SteamGameDiscovery
             var id = Match(text, "appid");
             var name = Match(text, "name");
             var install = Match(text, "installdir");
-            if (id is null || name is null || install is null || IsTool(name)) continue;
+            if (id is null || !uint.TryParse(id, out _) || name is null || install is null || IsTool(name)) continue;
             // An installed game can also have update flags, e.g. 6 = installed + update required.
             if (!uint.TryParse(Match(text, "StateFlags"), out var state) ||
                 (state & fullyInstalled) == 0 || (state & (uninstalled | uninstalling)) != 0) continue;
@@ -59,7 +59,8 @@ public static class SteamGameDiscovery
             if (!Directory.Exists(directory)) continue;
             yield return new SteamGame(id, name, directory,
                 FirstExisting(Path.Combine(cache, $"{id}_header.jpg"), Path.Combine(cache, $"{id}_library_600x900.jpg")),
-                FirstExisting(Path.Combine(cache, $"{id}_library_hero.jpg"), Path.Combine(cache, $"{id}_library_hero_blur.jpg")));
+                FirstExisting(Path.Combine(cache, $"{id}_library_hero.jpg"), Path.Combine(cache, id, "library_hero.jpg"), Path.Combine(cache, $"{id}_library_hero_blur.jpg")),
+                FirstExisting(Path.Combine(cache, $"{id}_logo.png"), Path.Combine(cache, id, "logo.png")));
         }
     }
 

@@ -8,6 +8,73 @@ import { choosePreview, isManualGame, manualPreviewId } from "./steam-previews.j
 const RENAME_WARNING = "If you change this game's name, its Trophy Collection might change if the new name is recognized as a different game. Continue?";
 const TROPHY_OFF_WARNING = "This game's trophy progress saved on this computer will be deleted, and trophies its files no longer show won't come back. Continue?";
 
+// Short forward movement with a slight undershoot as the card settles.
+function cardPulse(t, start, peak, end) {
+  const x = Math.max(0, t < peak ? (t - start) / (peak - start) : (end - t) / (end - peak));
+  return x * x * (3 - 2 * x);
+}
+
+async function pressGameCard(frame) {
+  if (!frame) return;
+  const duration = 250;
+  const easing = "cubic-bezier(.3333,0,.6667,1)";
+  const preview = frame.querySelector(".preview-vid:not(.steam-clip), .preview-vid.ready");
+  const media = preview || frame.querySelector(".art-img:not(.disc-img)");
+  const width = media?.videoWidth || media?.naturalWidth;
+  const height = media?.videoHeight || media?.naturalHeight;
+  const w = frame.clientWidth, h = frame.clientHeight;
+  if (!w || !h) return;
+  if (!width || !height) {
+    // System icons and placeholders may have no drawable bitmap.
+    const motion = frame.animate([1, 1.156, .984, 1].map((scale, i) => ({
+      scale: String(scale), offset: [0, .31, .81, 1][i], easing
+    })), duration);
+    return motion.finished;
+  }
+
+  // Match object-fit: contain, including wide artwork with transparent margins.
+  const fit = Math.min(w / width, h / height);
+  const canvas = document.createElement("canvas");
+  canvas.className = "launch-card-motion";
+  canvas.width = Math.ceil(w * 1.2 * devicePixelRatio);
+  canvas.height = Math.ceil(h * 1.2 * devicePixelRatio);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.translate(canvas.width / 2, canvas.height / 2);
+  ctx.scale(canvas.width / (w * 1.2), canvas.height / (h * 1.2));
+  ctx.globalCompositeOperation = "lighter";
+  const start = performance.now();
+  try {
+    for (;;) {
+      const now = await new Promise(requestAnimationFrame);
+      const t = Math.max(0, (now - start) / duration);
+      if (t >= 1 || !frame.isConnected || !media.isConnected) break;
+      ctx.clearRect(-w, -h, 2 * w, 2 * h);
+      // Blend recent positions of the actual image or playing preview.
+      // Shorten the exposure to zero on the return so the final image is sharp.
+      const shutter = 62 / duration * (t <= .62 ? 1 : cardPulse(t, 0, .62, 1));
+      const samples = 12;
+      for (let i = 0; i < samples; i++) {
+        const q = i / (samples - 1);
+        const u = Math.max(0, t - q * shutter);
+        const scale = 1 + .156 * cardPulse(u, 0, .31, .8) - .016 * cardPulse(u, .67, .81, 1);
+        const dw = width * fit * scale, dh = height * fit * scale;
+        ctx.globalAlpha = (1.72 - 1.44 * q) / samples;
+        ctx.drawImage(media, -dw / 2, -dh / 2, dw, dh);
+      }
+      const lift = cardPulse(t, 0, .32, 1) * w / 570;
+      canvas.style.filter = `drop-shadow(0 ${12 * lift}px ${15 * lift}px rgba(3,9,38,${Math.min(1, lift * .95)}))`;
+      if (!canvas.isConnected) {
+        frame.append(canvas);
+        frame.classList.add("launch-pressed");
+      }
+    }
+  } finally {
+    frame.classList.remove("launch-pressed");
+    canvas.remove();
+  }
+}
+
 export const GameMethods = {
 
   // Game column: the PlayStation Store, then the games alphabetically, top to
@@ -20,7 +87,7 @@ export const GameMethods = {
     const seen = this._artStamps || (this._artStamps = new Map());
     for (const g of this._allGames) {
       const was = seen.get(g.folder);
-      if (was != null && was !== g.artStamp) for (const k of ["icon", "background", "preview", "music", "trophy"]) bumpAsset(g[k]);
+      if (was != null && was !== g.artStamp) for (const k of ["icon", "background", "logo", "preview", "music", "trophy"]) bumpAsset(g[k]);
       seen.set(g.folder, g.artStamp);
     }
     // (the trophy level counted again: games deleted or brought back)
@@ -1058,9 +1125,83 @@ Are you sure you want to continue?`,
     const onFocus = () => { if (!left) return; off(); call("game_mode_end").catch(() => {}); };
     window.addEventListener("blur", onBlur); window.addEventListener("focus", onFocus);
   },
-  _clearLaunchHint() {
-    clearTimeout(this._launchHint);
-    document.getElementById("fadeblack")?.removeAttribute("data-launch-title");
+  async _launchLogo(game, scene, center) {
+    let src = assetUrl(game.logo);
+    const provider = this.settings?.scrape;
+    if (!src && IN_ALLYSHELL && game.allowAutoLogo && provider?.sgdbKey &&
+        (!provider.enabledProviders || provider.enabledProviders.some(id => id.toLowerCase() === "steamgriddb"))) {
+      const cache = this._launchLogos ||= new Map();
+      const key = game.steamAppId || game.title;
+      src = cache.get(key) || await call("game_launch_logo", { appId: game.steamAppId, title: game.title }).catch(() => null);
+      if (src) cache.set(key, src);
+    }
+    if (!src || !scene.isConnected) return;
+    const logo = new Image();
+    logo.alt = "";
+    logo.src = src;
+    await logo.decode();
+    if (!scene.isConnected) return;
+    if (scene.hidden) {
+      // The first visible frame already has the final logo and title layout.
+      center.prepend(logo);
+      return;
+    }
+    // Only logos that miss the reveal deadline need to move the title.
+    const slot = document.createElement("div");
+    slot.className = "launch-logo";
+    const inner = document.createElement("div");
+    inner.append(logo);
+    slot.append(inner);
+    center.prepend(slot);
+  },
+  async _revealLaunchScreen(game, scene, center, icon) {
+    // Decode during the card press. This deadline only gates the visuals, never launch_game.
+    const deadline = new Promise(resolve => setTimeout(resolve, 1100));
+    const logo = this._launchLogo(game, scene, center);
+    await Promise.race([Promise.allSettled([pressGameCard(icon), logo]), deadline]);
+    if (!scene.isConnected) return;
+    scene.hidden = false;
+    const fade = scene.getAnimations().find(a => a.animationName === "launchFade");
+    await fade?.finished.catch(() => {});
+    scene.classList.remove("launch-pending");
+  },
+  _showLaunchScreen(game) {
+    const fb = document.getElementById("fadeblack");
+    const level = this._level();
+    const icon = level?.items[level.sel]?._el?.querySelector(".art-frame, .item-sys");
+
+    const scene = document.createElement("div");
+    scene.className = "launch-scene launch-pending";
+    scene.hidden = true;
+    const art = game.background || game.icon;
+    if (art) {
+      const bg = new Image();
+      bg.className = "launch-bg";
+      bg.alt = "";
+      bg.onload = () => { if (scene.isConnected) scene.prepend(bg); };
+      bg.onerror = () => {
+        if (art !== game.icon && game.icon) {
+          bg.onerror = () => bg.remove();
+          bg.src = assetUrl(game.icon);
+        } else bg.remove();
+      };
+      bg.src = assetUrl(art);
+    }
+    const center = document.createElement("div");
+    center.className = "launch-center";
+    const label = document.createElement("div");
+    label.className = "launch-label";
+    label.textContent = (game.title || "Oyun") + " başlatılıyor…";
+    center.append(label);
+    scene.append(center);
+    fb.replaceChildren(scene);
+    fb.classList.add("show");
+    this._revealLaunchScreen(game, scene, center, icon);
+    return fb;
+  },
+  _clearLaunchScreen() {
+    const fb = document.getElementById("fadeblack");
+    fb.replaceChildren();
   },
   async _launch(game) {
     if (this.inputSuspended) return;
@@ -1077,21 +1218,10 @@ Are you sure you want to continue?`,
       finally { this._launching = false; }
       return;
     }
-    // Game mode: fade to black, silence the whole app (whatever Play Audio in
-    // Background says) and stop everything (wave, animations, videos, icon
-    // loading, controller reading); the app stays full screen behind the game.
-    // When the game ends the app notices by itself ("game-exited") and comes
-    // back to the front; returning to it by hand works too.
-    const fb = document.getElementById("fadeblack");
-    // Play history is committed by the backend only after a real process is tracked.
-    // the screen dissolves into black first (the menu, the wave and the music
-    // fading out with it), and only then does everything stop and the game start
+    // Reveal the game artwork during the existing audio fade, without waiting for image loads.
     this._appWatchOff && this._appWatchOff();   // (a program started before: the game's own watch from now on)
     this._launching = true;   // (no input meanwhile: see onInput)
-    fb.classList.add("show");
-    if (IN_ALLYSHELL) this._launchHint = setTimeout(() => {
-      fb.dataset.launchTitle = (game.title || "Oyun") + " başlatılıyor…";
-    }, 2200);
+    const fb = this._showLaunchScreen(game);
     const music = [this.audio.bg, this.audio.preview].filter((a) => a && !a.paused);
     const vols = music.map((a) => this.audio.mediaVolume(a)), t0 = performance.now(), FADE = 900;
     await new Promise((res) => {
@@ -1115,7 +1245,7 @@ Are you sure you want to continue?`,
     const startedAt = performance.now();
     const restore = () => {
       if (!this._inGame) return;
-      this._clearLaunchHint();
+      this._clearLaunchScreen();
       if (onKey) window.removeEventListener("keydown", onKey, true);
       if (vis) document.removeEventListener("visibilitychange", vis);
       if (unlisten) { try { unlisten(); } catch (e) {} }
@@ -1156,6 +1286,7 @@ Are you sure you want to continue?`,
   restoreGameMode() {
     if (this._gameRestore) return this._gameRestore();
     if (!this._inGame) return;
+    this._clearLaunchScreen();
     const fb=document.getElementById("fadeblack"); document.body.classList.remove("in-game"); fb?.classList.remove("show");
     this._inGame=false; this._launching=false; this.setLowPower(document.hasFocus()?0:1);
     this.audio.enabled=this.user?.soundEnabled!==false; this.audio.musicEnabled=this.user?.musicEnabled!==false; this.audio.leaveGame(); this._onSelect();

@@ -73,7 +73,7 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
     public bool HomeAvailable { get; private set; }
     internal TimeSpan GameLaunchTimeout => _session.LaunchTimeout;
     public bool IsHomeTarget(int pid) => HomeAvailable && _session.TracksProcess(pid);
-    internal nint FindGameWindow() => HomeAvailable ? _session.FindGameWindow() : 0;
+    internal nint FindGameWindow(bool forStartup = false) => HomeAvailable ? _session.FindGameWindow(forStartup) : 0;
 
     public string InitializeReleaseLog()
     {
@@ -323,6 +323,8 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
                 return await SetGameMediaAsync(args);
             case "game_art_search":
                 return await SearchGameArtworkAsync(args);
+            case "game_launch_logo":
+                return await LaunchLogoAsync(args);
             case "game_art_apply":
                 return await ApplyGameArtworkAsync(args);
             case "game_flag_set":
@@ -601,7 +603,9 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         var steamGames = SteamGameDiscovery.Discover().ToArray();
         var steamIds = steamGames.Select(x => x.AppId).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var discovered = steamGames.Where(game => !saved.TryGetValue(game.AppId, out var stored) || !stored.IsHidden).Select(game =>
-    { saved.TryGetValue(game.AppId, out var entry); playtime.TryGetValue(game.AppId, out var played); var suppress = entry?.SuppressAutomaticArtwork == true; return new
+    { saved.TryGetValue(game.AppId, out var entry); playtime.TryGetValue(game.AppId, out var played); var suppress = entry?.SuppressAutomaticArtwork == true;
+      var logo = entry?.Artwork.Logo.Path ?? PreferredArtwork(game.AppId, "logo", suppress ? null : game.LogoPath);
+      return new
     {
         id = "steam-" + game.AppId, libraryId = game.AppId,
         folder = game.InstallDirectory,
@@ -613,8 +617,9 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         args = Array.Empty<string>(),
         icon = AssetUri(PreferredArtwork(game.AppId, "grid", suppress ? null : game.CoverPath)),
         background = AssetUri(PreferredArtwork(game.AppId, "hero", suppress ? null : game.BackgroundPath)),
+        logo = ArtworkUri(logo), allowAutoLogo = !suppress,
         preview = AssetUri(entry?.Artwork.PreviewVideo.Path), music = MusicPlaybackUri(entry), musicFallback = LocalMusicFallbackUri(entry), musicProvider = entry?.MusicProvider, musicMediaId = entry?.MusicMediaId, musicTitle = entry?.MusicTrackTitle, trophy = (string?)null,
-        copy = 0, artStamp = game.CoverPath is { } cover && File.Exists(cover) ? File.GetLastWriteTimeUtc(cover).Ticks.ToString() : ""
+        copy = 0, artStamp = ArtworkTimestamp(game.CoverPath) + "|" + ArtworkTimestamp(logo)
         , isFavorite = entry?.IsFavorite == true, isPinned = entry?.IsPinned == true,
         lastPlayedAt = played?.LastPlayed, totalSeconds = played?.TotalSeconds ?? 0
     }; }).Cast<object>();
@@ -631,6 +636,7 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
                 shellActivation = entry.UsesShellActivation(),
                 steamAppId = entry.SteamAppId, args = SplitArguments(entry.Arguments),
                 icon = ShortcutIcon(entry), background = ArtworkUri(entry.Artwork.Hero.Path),
+                logo = ArtworkUri(entry.Artwork.Logo.Path), allowAutoLogo = !entry.SuppressAutomaticArtwork,
                 preview = ArtworkUri(entry.Artwork.PreviewVideo.Path),
                 music = MusicPlaybackUri(entry), musicFallback = LocalMusicFallbackUri(entry), musicProvider = entry.MusicProvider, musicMediaId = entry.MusicMediaId, musicTitle = entry.MusicTrackTitle, trophy = (string?)null, copy = 0,
                 artStamp = ArtworkStamp(entry), isFavorite = entry.IsFavorite, isPinned = entry.IsPinned,
@@ -642,7 +648,8 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
     private static string GamePlatform(LibraryEntry? entry) => entry?.Platform?.Trim() is { Length: > 0 } platform ? platform : "PC";
     private static bool IsGameCategory(string? category) => string.Equals(category, "game", StringComparison.OrdinalIgnoreCase) || string.Equals(category, "games", StringComparison.OrdinalIgnoreCase);
     private static string[] SplitArguments(string? arguments) => string.IsNullOrWhiteSpace(arguments) ? [] : [arguments];
-    private static string ArtworkStamp(LibraryEntry entry) => string.Join('|', new[] { entry.Artwork.Icon.Path, entry.Artwork.Cover.Path, entry.Artwork.Hero.Path, entry.Artwork.Logo.Path }.Select(p => p is not null && File.Exists(p) ? File.GetLastWriteTimeUtc(p).Ticks.ToString() : ""));
+    private static string ArtworkTimestamp(string? path) => File.Exists(path) ? File.GetLastWriteTimeUtc(path).Ticks.ToString() : "";
+    private static string ArtworkStamp(LibraryEntry entry) => string.Join('|', new[] { entry.Artwork.Icon.Path, entry.Artwork.Cover.Path, entry.Artwork.Hero.Path, entry.Artwork.Logo.Path }.Select(ArtworkTimestamp));
 
     private static bool IsMissingManualGame(LibraryEntry entry) =>
         entry.IsGameExecutableMissing() && SteamGameDiscovery.LinkedAppId(entry) is null;
@@ -814,6 +821,33 @@ internal sealed class WebViewBridge(WebView2 webView, Window window)
         else { var fileSlot = kind switch { "background" => "hero", "cover" => "grid", _ => kind }; slot.Path = await _library.ImportArtworkAsync(id, source, fileSlot); slot.Source = ArtworkSource.Manual; if (kind == "music") { entry.MusicSourceType = MusicSourceType.LocalAudioFile; entry.LocalAudioPath = slot.Path; entry.MusicProvider = "Local"; entry.MusicSourceUrl = null; entry.MusicMediaId = null; entry.MusicTrackTitle = Path.GetFileName(slot.Path); entry.IsManualMusicAssignment = true; entry.ThemeMusicIsManual = true; } }
         await _library.SaveAsync(entries);
         return new { ok = true, path = AssetUri(slot.Path) };
+    }
+
+    // A launch lookup is read-only. Never replace selected artwork or guess
+    // from the first fuzzy search result for a manually imported game.
+    private async Task<string?> LaunchLogoAsync(JsonObject args)
+    {
+        var title = args["title"]?.GetValue<string>()?.Trim();
+        var appId = args["appId"]?.GetValue<string>();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        try
+        {
+            SteamGridDbGame? match;
+            if (uint.TryParse(appId, out var id) && id > 0)
+                match = await _steamGridDb.ResolveSteamAppAsync(id.ToString(), timeout.Token);
+            else if (!string.IsNullOrEmpty(title) && !Path.IsPathRooted(title) && !title.Contains("://"))
+                match = (await _steamGridDb.SearchAsync(title, timeout.Token))
+                    .FirstOrDefault(x => string.Equals(x.Name, title, StringComparison.OrdinalIgnoreCase));
+            else return null;
+            if (match == null) return null;
+            var logos = await _steamGridDb.GetArtworkAsync(match.Id, SteamGridDbArtworkType.Logo, timeout.Token);
+            return logos.FirstOrDefault(x => Uri.TryCreate(x.Url, UriKind.Absolute, out var url) &&
+                url.Scheme == Uri.UriSchemeHttps && url.Host.EndsWith(".steamgriddb.com", StringComparison.OrdinalIgnoreCase))?.Url;
+        }
+        catch (Exception ex) when (ex is SteamGridDbException or HttpRequestException or OperationCanceledException or JsonException)
+        {
+            return null;
+        }
     }
 
     private async Task<object[]> SearchGameArtworkAsync(JsonObject args)

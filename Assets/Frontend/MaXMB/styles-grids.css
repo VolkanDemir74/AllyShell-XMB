@@ -90,7 +90,8 @@
 /* Game mode: the app stays full screen (black) behind the game and draws
    nothing at all, every animation stopped, until the game has ended */
 body.in-game *, body.in-game *::before, body.in-game *::after { animation-play-state: paused !important; transition: none !important; }
-body.in-game > :not(#fadeblack) { visibility: hidden !important; }
+/* Keep the frozen menu beneath the artwork until the full-screen fade finishes. */
+body.in-game:not(:has(#fadeblack .launch-pending)) > :not(#fadeblack) { visibility: hidden !important; }
 /* Icon Color "Original": the icons inside the media players stay white */
 :root[data-icon-auto] :is(.mp2-art, #mediaview, #musicplayer) .sysicon { background: #fff !important; }
 

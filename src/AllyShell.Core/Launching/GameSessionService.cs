@@ -47,14 +47,23 @@ public sealed class GameSessionService
 
     // Enumerate in Z order, including minimized windows. Do not use the
     // Steam client PID, a localized caption or the launcher's original HWND.
-    public nint FindGameWindow()
+    public nint FindGameWindow(bool forStartup = false)
     {
-        if (_target == null) return 0;
+        if (_target == null || (forStartup && _tracked is not { Count: > 0 })) return 0;
         nint found = 0;
         EnumWindows((hwnd, _) =>
         {
-            if (!IsWindowVisible(hwnd) || GetWindowThreadProcessId(hwnd, out var id) == 0 ||
-                !TracksProcess(id)) return true;
+            if (!IsWindowVisible(hwnd) || GetWindowThreadProcessId(hwnd, out var id) == 0) return true;
+            // Startup polling only needs processes already identified by the session.
+            // Skip helper windows that cannot receive foreground input.
+            if (forStartup)
+            {
+                const int toolWindow = 0x80, noActivate = 0x08000000;
+                if (_tracked?.Any(p => p.Id == id && IsAlive(p)) != true || !IsWindowEnabled(hwnd) ||
+                    (GetWindowLong(hwnd, -20) & (toolWindow | noActivate)) != 0 ||
+                    !GetClientRect(hwnd, out var bounds) || bounds.Right <= 0 || bounds.Bottom <= 0) return true;
+            }
+            else if (!TracksProcess(id)) return true;
             found = hwnd;
             return false;
         }, 0);
@@ -62,6 +71,10 @@ public sealed class GameSessionService
     }
 
     private delegate bool WindowCallback(nint hwnd, nint data);
+    [StructLayout(LayoutKind.Sequential)] private struct Rect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] private static extern bool IsWindowEnabled(nint hwnd);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] private static extern int GetWindowLong(nint hwnd, int index);
+    [DllImport("user32.dll")] private static extern bool GetClientRect(nint hwnd, out Rect rect);
     [DllImport("user32.dll")] private static extern bool EnumWindows(WindowCallback callback, nint data);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint hwnd);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hwnd, out int pid);

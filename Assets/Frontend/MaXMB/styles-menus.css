@@ -334,16 +334,55 @@
 
 /* video subtitle chooser */
 
-/* ---------- fade-to-black held while a launched game starts ---------- */
+/* ---------- game launch ---------- */
 .fadeblack { position: fixed; inset: 0; z-index: 200; background: #000; opacity: 0;
   pointer-events: none; transition: opacity 0.6s ease; }
-/* starting a game: the whole screen dissolves into black (everything keeps
-   moving underneath while it does), then the game starts */
-.fadeblack.show { opacity: 1; pointer-events: auto; transition: opacity 0.9s cubic-bezier(.4,0,.2,1); }
-.fadeblack.show[data-launch-title]::after {
-  content: attr(data-launch-title); position: absolute; bottom: 9vh; right: 6vw;
-  max-width: 82vw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
-  color: #fffe; font-size: 2.1vh; text-shadow: 0 0 .65em #cde9ff90;
+.fadeblack.show { opacity: 1; pointer-events: auto; transition: none; }
+.fadeblack:has(.launch-scene) { background: transparent; }
+.art-frame.launch-pressed { overflow: visible; }
+.launch-pressed > :is(.art-img, .preview-vid) { visibility: hidden; }
+.launch-card-motion { position: absolute; inset: -10%; width: 120%; height: 120%; pointer-events: none; }
+.launch-scene[hidden] { display: none; }
+.launch-scene { position: absolute; inset: 0; overflow: hidden; display: grid; place-items: center;
+  animation: launchFade 560ms ease-in-out backwards;
+  background: radial-gradient(ellipse at 50% 35%, #344869, #0b1120 85%); }
+.launch-bg { position: absolute; inset: -6%; width: 112%; height: 112%; object-fit: cover;
+  filter: blur(1.45vmin); animation: launchFade 420ms ease-out backwards; }
+.launch-scene::before { content: ""; position: absolute; inset: 0; z-index: 1;
+  background: radial-gradient(ellipse, #05091c55, #020512ac); }
+.launch-center { position: relative; z-index: 2; display: grid; justify-items: center;
+  width: 82vw; text-align: center; text-wrap: balance; overflow-wrap: anywhere;
+  font-size: clamp(18px, 2.65vmin, 54px); line-height: 1.45; color: #fff;
+  text-shadow: 0 .12em .45em #000, 0 0 1.2em #000a;
+  animation: launchFade 440ms 350ms ease-in-out backwards; }
+.launch-label { animation: launchFade 440ms 480ms ease-in-out backwards; }
+/* A late logo stays invisible until the title has made room for it. */
+.launch-logo { --space-time: 240ms; display: grid; grid-template-rows: 1fr;
+  animation: launchSpace var(--space-time) ease-in-out; }
+.launch-logo > div { min-height: 0; display: grid; place-items: end center; }
+.launch-center img { max-width: min(64vw, 57vh); max-height: 28vh;
+  margin-bottom: 3.5vmin; filter: drop-shadow(0 1vh 1.5vh #0009); }
+.launch-logo img { animation: launchFade 340ms var(--space-time) ease-in-out backwards; }
+/* Only these one-shot fades may finish after the menu enters low power mode. */
+#fadeblack .launch-scene, #fadeblack .launch-scene * {
+  animation-play-state: running !important;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .launch-bg { animation: launchFade 420ms ease-out backwards,
+    launchZoom 680ms ease-out backwards; }
+}
+/* The 112% image keeps its blurred edges outside the viewport throughout. */
+@keyframes launchZoom {
+  from { transform: scale(.97); }
+  to { transform: scale(1); }
+}
+@keyframes launchFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes launchSpace {
+  from { grid-template-rows: 0fr; }
+  to { grid-template-rows: 1fr; }
 }
 /* screen brightness dimmer: a black veil whose opacity rises as brightness
    drops. Sits above the UI but below the game-launch fade, and never blocks

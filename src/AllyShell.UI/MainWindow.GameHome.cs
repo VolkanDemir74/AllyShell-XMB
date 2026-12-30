@@ -21,6 +21,7 @@ public partial class MainWindow
     private nint _homeTarget;
     private long _resumeUntil;
     private long _launchDeadline;
+    private long _nextLaunchFocus;
     private long _windowSince;
     private bool _gameWasVisible;
     private bool ShellHasForeground => !_inTray && IsVisible && IsEnabled && IsActive &&
@@ -48,11 +49,16 @@ public partial class MainWindow
     {
         if (_home != null || _webBridge?.HomeAvailable != true) return;
         var foreground = HomeNative.GetForegroundWindow();
+        var now = Environment.TickCount64;
         if (IsTrackedWindow(foreground))
         {
-            if (_lastGameWindow == 0) _ = _webBridge.EmitAsync("game-window-ready");
-            if (_lastGameWindow != foreground) _windowSince = Environment.TickCount64;
-            if (Environment.TickCount64 - _windowSince >= 3000) _gameWasVisible = true;
+            if (_lastGameWindow != foreground) _windowSince = now;
+            // Keep the artwork behind a temporary splash until focus has settled.
+            if (!_gameWasVisible && now - _windowSince >= 3000)
+            {
+                _gameWasVisible = true;
+                _ = _webBridge.EmitAsync("game-window-ready");
+            }
             _lastGameWindow = foreground;
             _resumeUntil = 0;
             SwitchGameInput(true);
@@ -63,8 +69,23 @@ public partial class MainWindow
                 if (pending && _armouryHome) ToggleHome();
             }
         }
-        else if (ShellHasForeground && _externalInputSuspended)
+        else if (_externalInputSuspended)
         {
+            var shellInFront = ShellHasForeground;
+            // Some games create their main window behind the XMB. Retry only
+            // during startup, and never pull focus from another application.
+            if (!_gameWasVisible && now < _launchDeadline &&
+                (shellInFront || foreground == 0 || foreground == HomeNative.GetShellWindow()) &&
+                (!IsTrackedWindow(_lastGameWindow) || now - _windowSince < 1200))
+            {
+                if (now < _nextLaunchFocus) return;
+                _nextLaunchFocus = now + 450;
+                var target = _webBridge.FindGameWindow(forStartup: true);
+                if (IsTrackedWindow(target) && HomeNative.GetForegroundWindow() == foreground)
+                    RestoreTarget(target);
+                return;
+            }
+            if (!shellInFront) return;
             // Steam may return focus to XMB several times during startup.
             // Only treat this as Alt+Tab after a live game window had focus.
             if (IsTrackedWindow(_lastGameWindow))
@@ -95,7 +116,7 @@ public partial class MainWindow
     internal bool FocusExistingGame(nint target)
     {
         if (!IsTrackedWindow(target)) return false;
-        if (_lastGameWindow == 0) _ = _webBridge?.EmitAsync("game-window-ready");
+        if (!_gameWasVisible) _ = _webBridge?.EmitAsync("game-window-ready");
         _lastGameWindow = target;
         _gameWasVisible = true;
         _resumeUntil = Environment.TickCount64 + 1200;
@@ -122,6 +143,7 @@ public partial class MainWindow
         _gameFocus.Tick -= CheckGameFocus;
         _lastGameWindow = 0;
         _gameWasVisible = false;
+        _nextLaunchFocus = 0;
         _resumeUntil = 0;
         if (!suspended)
         {
@@ -252,6 +274,7 @@ public partial class MainWindow
         if (!webApp)
         {
             _lastGameWindow = target;
+            if (!_gameWasVisible) _ = _webBridge?.EmitAsync("game-window-ready");
             _gameWasVisible = true;
             SwitchGameInput(true);
         }
